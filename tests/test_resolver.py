@@ -245,3 +245,28 @@ def test_rg_chunks_handles_multiple_points() -> None:
     chunks = route.rg_chunks()
     assert len(chunks) == 3
     assert chunks == ["9ny0ZxU9K0", "9nWOHxUKnx", "9n7cHxU0ph"]
+
+
+# A planned route from the old Mapy.cz planner (Bike-Forum, 2017): its 'mrp'
+# still carries the old profile code 11, which the export endpoint rejects.
+LEGACY_LOCATION = (
+    "https://mapy.cz/turisticka?planovani-trasy&x=17.1637108&y=50.0462791&z=12"
+    "&rc=9ovWsxXEYo97zPfxWnE2&rs=quar&rs=muni&ri=67&ri=4771"
+    "&mrp=%7B%22c%22%3A11%2C%22a%22%3A0%2C%22tt%22%3A2%7D"
+    "&mrp=%7B%22c%22%3A11%2C%22a%22%3A0%2C%22tt%22%3A2%7D"
+)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [(1, 111), (2, 114), (11, 121), (12, 121), (13, 122), (21, 131), (22, 132), (41, 141)],
+)
+def test_parse_route_translates_old_planner_profile_codes(old: int, new: int) -> None:
+    location = LEGACY_LOCATION.replace("%3A11%2C", f"%3A{old}%2C", 1)
+
+    assert parse_route_from_location(location).profile_code == new
+
+
+def test_parse_route_keeps_current_profile_codes() -> None:
+    assert parse_route_from_location(LEGACY_LOCATION).profile_code == 121
+    assert parse_route_from_location(REAL_LOCATION).profile_code == 132
