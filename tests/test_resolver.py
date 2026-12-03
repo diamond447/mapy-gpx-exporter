@@ -270,3 +270,70 @@ def test_parse_route_translates_old_planner_profile_codes(old: int, new: int) ->
 def test_parse_route_keeps_current_profile_codes() -> None:
     assert parse_route_from_location(LEGACY_LOCATION).profile_code == 121
     assert parse_route_from_location(REAL_LOCATION).profile_code == 132
+
+
+# Long planner states are saved server-side; the short link then redirects to a
+# viewport with only a ``sid`` (captured from mapy.cz/s/jecodenuvo).
+SID = "63c939bb094c135de15bd11a"
+SID_LOCATION = (
+    f"https://mapy.com/en/turisticka?planovani-trasy&x=7.7293961&y=47.2968692&z=9&sid={SID}"
+)
+SID_STATE = {
+    "url": "?rc=9mR.HxU17l9mw.Hx8m7L&rs=osm&rs=osm&ri=1&ri=2"
+    "&mrp=%7B%22c%22%3A121%7D&planovani-trasy&x=7.72&y=47.29&z=9"
+}
+
+
+@respx.mock
+def test_resolve_short_link_reads_saved_route_state() -> None:
+    respx.get("https://mapy.cz/s/jecodenuvo").mock(
+        return_value=httpx.Response(301, headers={"location": SID_LOCATION})
+    )
+    lookup = respx.get(f"https://mapy.com/api/sm/long/{SID}").mock(
+        return_value=httpx.Response(200, json=SID_STATE)
+    )
+
+    with httpx.Client() as client:
+        route = resolve_short_link(client, "https://mapy.cz/s/jecodenuvo")
+
+    assert lookup.called
+    assert route.rc == "9mR.HxU17l9mw.Hx8m7L"
+    assert route.rs == ["osm", "osm"]
+    assert route.ri == ["1", "2"]
+    assert route.profile_code == 121
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_async_resolve_short_link_reads_saved_route_state() -> None:
+    respx.get(f"https://mapy.com/api/sm/long/{SID}").mock(
+        return_value=httpx.Response(200, json=SID_STATE)
+    )
+
+    async with httpx.AsyncClient() as client:
+        route = await async_resolve_short_link(client, SID_LOCATION)
+
+    assert route.rc == "9mR.HxU17l9mw.Hx8m7L"
+
+
+@respx.mock
+def test_saved_route_lookup_failure_is_a_resolution_error() -> None:
+    respx.get(f"https://mapy.com/api/sm/long/{SID}").mock(return_value=httpx.Response(404))
+
+    with httpx.Client() as client:
+        with pytest.raises(ShortLinkResolutionError, match="Saved route lookup"):
+            resolve_short_link(client, SID_LOCATION)
+
+
+def test_saved_route_id_must_be_plain() -> None:
+    with httpx.Client() as client:
+        with pytest.raises(ShortLinkResolutionError, match="saved route id"):
+            resolve_short_link(client, "https://mapy.com/en/turisticka?sid=..%2Fadmin")
+
+
+@respx.mock
+def test_inline_route_wins_over_saved_route_id() -> None:
+    with httpx.Client() as client:
+        route = resolve_short_link(client, f"{REAL_LOCATION}&sid={SID}")
+
+    assert route.rc == "9mR.HxU17l9mw.Hx8m7L"

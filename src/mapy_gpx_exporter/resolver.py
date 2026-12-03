@@ -9,7 +9,8 @@ public POI endpoint; no JavaScript execution is required.
 from __future__ import annotations
 
 import json
-from urllib.parse import parse_qsl, urlparse
+import re
+from urllib.parse import parse_qsl, urljoin, urlparse
 
 import httpx
 
@@ -19,6 +20,10 @@ from .place_resolver import async_resolve_map_place, resolve_map_place
 
 _REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 _MAPY_BASE_HOSTS = {"mapy.com", "mapy.cz"}
+# Long route states are stored server-side and linked by ``sid``; the web app
+# reads them back from this endpoint (``Mapy.ProviderSID.getData``).
+_SID_ENDPOINT = "https://mapy.com/api/sm/long/"
+_SID_PATTERN = re.compile(r"[0-9A-Za-z]{1,64}")
 
 
 def _validate_mapy_url(location: str) -> None:
@@ -56,7 +61,60 @@ def _is_map_place_url(location: str) -> bool:
 
 def _is_route_target(location: str) -> bool:
     pairs = parse_qsl(urlparse(location).query, keep_blank_values=True)
-    return any(name in {"rc", "dim"} for name, _ in pairs) or _is_map_place_url(location)
+    return any(name in {"rc", "dim", "sid"} for name, _ in pairs) or _is_map_place_url(location)
+
+
+def _sid_request(location: str) -> str | None:
+    """The stored-state URL for a ``sid`` link without inline route data, else None."""
+
+    pairs = parse_qsl(urlparse(location).query, keep_blank_values=True)
+    names = {name for name, _ in pairs}
+    sid = _query_value(pairs, "sid")
+    if sid is None or names & {"rc", "dim"}:
+        return None
+    if not _SID_PATTERN.fullmatch(sid):
+        raise ShortLinkResolutionError(f"Unsupported saved route id in {location}")
+    return _SID_ENDPOINT + sid
+
+
+def _sid_location(location: str, response: httpx.Response) -> str:
+    """Apply the stored state (a relative ``?rc=...`` URL) to the ``sid`` link."""
+
+    try:
+        stored = response.json().get("url") if response.status_code == 200 else None
+    except (ValueError, AttributeError):
+        stored = None
+    if not isinstance(stored, str) or not stored:
+        raise ShortLinkResolutionError(
+            f"Saved route lookup for {location} failed with HTTP {response.status_code}"
+        )
+    expanded = urljoin(location, stored)
+    _validate_mapy_url(expanded)
+    if "sid" in {name for name, _ in parse_qsl(urlparse(expanded).query)}:
+        raise ShortLinkResolutionError(f"Saved route for {location} points to another saved route")
+    return expanded
+
+
+def _expand_sid(client: httpx.Client, location: str) -> str:
+    url = _sid_request(location)
+    if url is None:
+        return location
+    try:
+        response = client.get(url, headers={"Accept": "application/json"})
+    except httpx.HTTPError as exc:
+        raise ShortLinkResolutionError(f"Request to {url} failed: {exc}") from exc
+    return _sid_location(location, response)
+
+
+async def _async_expand_sid(client: httpx.AsyncClient, location: str) -> str:
+    url = _sid_request(location)
+    if url is None:
+        return location
+    try:
+        response = await client.get(url, headers={"Accept": "application/json"})
+    except httpx.HTTPError as exc:
+        raise ShortLinkResolutionError(f"Request to {url} failed: {exc}") from exc
+    return _sid_location(location, response)
 
 
 def parse_map_place_url(location: str) -> RouteParams:
@@ -170,6 +228,7 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
     # If the user pasted a long link directly, it might already contain the parameters.
     # Long links return 200 OK because they are the actual SPA HTML page.
     if _is_route_target(short_url):
+        short_url = _expand_sid(client, short_url)
         params = parse_route_from_location(short_url)
         if params.dim_id:
             from .frpc_resolver import resolve_dim_link
@@ -216,6 +275,7 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
             f"Redirect from {short_url} had no Location header with route parameters."
         )
 
+    location = _expand_sid(client, location)
     params = parse_route_from_location(location)
 
     if params.dim_id:
@@ -242,6 +302,7 @@ async def async_resolve_short_link(
     _validate_mapy_url(short_url)
 
     if _is_route_target(short_url):
+        short_url = await _async_expand_sid(client, short_url)
         params = parse_route_from_location(short_url)
         if params.dim_id:
             from .frpc_resolver import async_resolve_dim_link
@@ -287,6 +348,7 @@ async def async_resolve_short_link(
             f"Redirect from {short_url} had no Location header with route parameters."
         )
 
+    location = await _async_expand_sid(client, location)
     params = parse_route_from_location(location)
 
     if params.dim_id:
