@@ -81,6 +81,25 @@ def parse_map_place_url(location: str) -> RouteParams:
     )
 
 
+# Routing profiles of the old Mapy.cz planner (links from before about 2020) and
+# their current codes, as Mapy.com's own web app translates them. The export
+# endpoint rejects the old codes with "ERROR 500 - <code>".
+LEGACY_PROFILE_CODES = {
+    1: 111,  # car, fast
+    2: 114,  # car, short
+    11: 121,  # bike
+    12: 121,
+    24: 121,
+    13: 122,  # road bike
+    21: 131,  # on foot, fast
+    22: 132,  # on foot, hiking
+    32: 132,
+    31: 141,  # ski
+    41: 141,
+    43: 144,
+}
+
+
 def _parse_profile_code(pairs: list[tuple[str, str]]) -> int:
     """Extract the routing profile code from the 'mrp' query parameter, if present."""
     profile_code = 132
@@ -92,7 +111,7 @@ def _parse_profile_code(pairs: list[tuple[str, str]]) -> int:
             raise ShortLinkResolutionError(
                 f"Could not parse 'mrp' JSON in redirect target: {mrp_raw!r}"
             ) from exc
-    return profile_code
+    return LEGACY_PROFILE_CODES.get(profile_code, profile_code)
 
 
 def parse_route_from_location(location: str) -> RouteParams:
