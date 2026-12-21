@@ -5,8 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import httpx
-
+from ._retry import AsyncRetryClient, RetryClient
 from ._version import VERSION
 from .exporter import (
     async_export_gpx,
@@ -27,7 +26,7 @@ class MapyGpxClient:
     """Synchronous client for exporting GPX files from mapy.com share links."""
 
     def __init__(self, timeout: float = 10.0) -> None:
-        self._client = httpx.Client(headers=_DEFAULT_HEADERS, timeout=timeout)
+        self._client = RetryClient(headers=_DEFAULT_HEADERS, timeout=timeout)
 
     def __enter__(self) -> MapyGpxClient:
         return self
@@ -61,7 +60,7 @@ class AsyncMapyGpxClient:
     def __init__(self, timeout: float = 10.0, max_concurrent: int = 5) -> None:
         if max_concurrent < 1:
             raise ValueError("max_concurrent must be at least 1")
-        self._client = httpx.AsyncClient(headers=_DEFAULT_HEADERS, timeout=timeout)
+        self._client = AsyncRetryClient(headers=_DEFAULT_HEADERS, timeout=timeout)
         self._semaphore = asyncio.Semaphore(max_concurrent)
 
     async def __aenter__(self) -> AsyncMapyGpxClient:

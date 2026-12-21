@@ -213,8 +213,8 @@ def test_sync_client_map_place_omits_elevation_when_profile_unavailable() -> Non
     )
     respx.post("https://mapy.com/api/altitude").mock(
         side_effect=[
-            httpx.Response(503),
-            httpx.Response(503),
+            httpx.Response(500),
+            httpx.Response(500),
         ]
     )
 
@@ -233,7 +233,7 @@ def test_sync_client_map_place_falls_back_per_segment() -> None:
     altitude_call = respx.post("https://mapy.com/api/altitude").mock(
         side_effect=[
             httpx.Response(200, content=_PLACE_ALTITUDE_RESPONSE_1),
-            httpx.Response(503),
+            httpx.Response(500),
         ]
     )
 
