@@ -26,8 +26,8 @@ class RouteParams:
     title: str = ""
     """The title of the route."""
 
-    geometry_points: list[tuple[float, float, float]] = field(default_factory=list)
-    """Explicitly decoded route geometry points as (lat, lon, ele)."""
+    geometry_points: list[GeometryPoint] = field(default_factory=list)
+    """Decoded route geometry as (lat, lon, ele), or (lat, lon) without an elevation profile."""
 
     rc: str = ""
     """Concatenated per-waypoint geometry codes (Mapy.com's own encoding,

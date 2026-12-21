@@ -104,8 +104,9 @@ def build_local_gpx(route: RouteParams) -> bytes:
                 "trkpt",
                 {"lat": str(lat), "lon": str(lon)},
             )
-            ele = ET.SubElement(trkpt, "ele")
-            ele.text = f"{pt[2]:.1f}"
+            if len(pt) >= 3:
+                ele = ET.SubElement(trkpt, "ele")
+                ele.text = f"{pt[2]:.1f}"
 
     rough_string = ET.tostring(gpx, "utf-8")
     reparsed = minidom.parseString(rough_string)

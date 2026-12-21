@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 
+from ._version import VERSION
 from .exporter import (
     async_export_gpx,
     export_gpx,
@@ -18,7 +19,7 @@ from .resolver import (
 )
 
 _DEFAULT_HEADERS = {
-    "User-Agent": ("mapy-gpx-exporter/0.1 (+https://github.com/diamond447/mapy-gpx-exporter)"),
+    "User-Agent": f"mapy-gpx-exporter/{VERSION} (+https://github.com/diamond447/mapy-gpx-exporter)",
 }
 
 

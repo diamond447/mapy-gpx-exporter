@@ -7,6 +7,7 @@ import respx
 
 from mapy_gpx_exporter import MissingOptionalDependencyError
 from mapy_gpx_exporter.exceptions import ShortLinkResolutionError
+from mapy_gpx_exporter.exporter import build_local_gpx
 from mapy_gpx_exporter.frpc_resolver import async_resolve_dim_link, resolve_dim_link
 
 
@@ -49,6 +50,9 @@ def test_resolve_dim_link_success() -> None:
 
     assert route.resolution_method == "local_decode"
     assert len(route.geometry_points) > 0
+    # No profile in the response: an unknown elevation, not a route at sea level.
+    assert all(len(point) == 2 for point in route.geometry_points)
+    assert b"<ele>" not in build_local_gpx(route)
     assert route.profile_code == 132
 
 

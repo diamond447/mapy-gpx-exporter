@@ -7,7 +7,7 @@ import httpx
 
 from .decoder import decode_mapy_geometry, interpolate_elevation
 from .exceptions import MissingOptionalDependencyError, ShortLinkResolutionError
-from .models import RouteParams
+from .models import GeometryPoint, RouteParams
 
 
 def _require_pyfrpc() -> typing.Any:
@@ -175,9 +175,10 @@ def _parse_dim_response(content: bytes, dim_id: str, pyfrpc: typing.Any) -> Rout
             )
 
         # Interpolate elevation and apply drift sanity check
-        interpolated_points: list[tuple[float, float, float]] = []
-        if geometry_points:
-            interpolated_points = interpolate_elevation(geometry_points, szn_altitude, total_length)
+        interpolated_points = interpolate_elevation(geometry_points, szn_altitude, total_length)
+        # Without a profile the interpolation returns sea level everywhere; a GPX that
+        # says 0 m reads as a flat route, one without <ele> as an unknown profile.
+        track: list[GeometryPoint] = [*interpolated_points] if szn_altitude else [*geometry_points]
 
     except Exception as exc:  # noqa: BLE001 - FRPC payload is untyped/undocumented;
         # any parsing failure (KeyError, TypeError, IndexError, ...) should surface
@@ -186,7 +187,7 @@ def _parse_dim_response(content: bytes, dim_id: str, pyfrpc: typing.Any) -> Rout
             f"Failed to extract route geometry from FRPC: {exc}"
         ) from exc
 
-    if not interpolated_points:
+    if not track:
         raise ShortLinkResolutionError(
             f"No valid geometry points found in the FRPC response for dim={dim_id}."
         )
@@ -194,8 +195,10 @@ def _parse_dim_response(content: bytes, dim_id: str, pyfrpc: typing.Any) -> Rout
     return RouteParams(
         resolution_method="local_decode",
         title=title,
-        geometry_points=interpolated_points,
-        profile_code=132,  # default to cycling, GPX exporter handles it
+        geometry_points=track,
+        # The saved route does not say which profile planned it, and a locally built GPX
+        # does not use one: 132 (hiking) is only RouteParams' default.
+        profile_code=132,
     )
 
 

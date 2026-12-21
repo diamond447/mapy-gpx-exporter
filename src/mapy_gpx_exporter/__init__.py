@@ -4,6 +4,7 @@ Reverse-engineered from the public "Export > Save" flow on mapy.com's
 route planner. No authentication is required for anonymous/public routes.
 """
 
+from ._version import VERSION as _VERSION
 from .client import AsyncMapyGpxClient, MapyGpxClient, save_gpx
 from .exceptions import (
     GpxExportError,
@@ -24,4 +25,4 @@ __all__ = [
     "RouteParams",
 ]
 
-__version__ = "0.2.2"
+__version__ = _VERSION
