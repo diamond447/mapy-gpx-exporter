@@ -6,6 +6,7 @@ import pytest
 import respx
 
 from mapy_gpx_exporter.exceptions import MissingOptionalDependencyError, ShortLinkResolutionError
+from mapy_gpx_exporter.exporter import build_export_params
 from mapy_gpx_exporter.models import RouteParams
 from mapy_gpx_exporter.resolver import (
     async_resolve_short_link,
@@ -337,3 +338,37 @@ def test_inline_route_wins_over_saved_route_id() -> None:
         route = resolve_short_link(client, f"{REAL_LOCATION}&sid={SID}")
 
     assert route.rc == "9mR.HxU17l9mw.Hx8m7L"
+
+
+def test_planner_options_keep_the_shared_alternative() -> None:
+    route = parse_route_from_location(REAL_LOCATION)
+    alternative = "1;9m8fHxUae4kJPe4oi4EeCO9mixqdklmiO3XRlkLbiygdQ17Ug1qxU0hefjy1Cihsba8Z"
+
+    assert route.planner_options == [("rp_aw", alternative)]
+    assert ("rp_aw", alternative) in build_export_params(route)
+
+
+def test_planner_options_of_a_round_trip_and_flags() -> None:
+    location = (
+        "https://mapy.com/en/turisticka?planovani-trasy&rc=9mR.HxU17l&rs=regi&ri=14"
+        "&mrp=%7B%22c%22%3A132%7D&rt=%7B%22t%22%3A132%2C%22twp%22%3A%221%3B9mR%22%7D&rt="
+        "&rbf=ah,avf&xc=%5B%22DE%22%5D"
+    )
+
+    assert parse_route_from_location(location).planner_options == [
+        ("tp_c", "132"),
+        ("tp_w", "1;9mR"),
+        ("tp_i", "0"),
+        ("rbf", "ah"),
+        ("rbf", "avf"),
+        ("xc", "DE"),
+    ]
+
+
+def test_plain_route_has_no_planner_options() -> None:
+    location = (
+        "https://mapy.com/turisticka?rc=9mR.HxU17l&rs=regi&ri=14&rt=&rt=&xc=%5B%5D"
+        "&mrp=%7B%22c%22%3A132%7D"
+    )
+
+    assert parse_route_from_location(location).planner_options == []

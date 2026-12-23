@@ -52,6 +52,7 @@ def build_export_params(
         *[("rg", chunk) for chunk in route.rg_chunks()],
         *[("rs", value) for value in route.rs],
         *[("ri", value) for value in route.ri],
+        *route.planner_options,
     ]
 
 

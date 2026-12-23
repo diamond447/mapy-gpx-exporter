@@ -61,6 +61,11 @@ class RouteParams:
     ``(lat, lon, ele)`` when the profile was resolved successfully.
     """
 
+    planner_options: list[tuple[str, str]] = field(default_factory=list)
+    """Further planner settings of the shared route, named as ``tplannerexport``
+    expects them. Above all ``rp_aw``: which of the offered alternatives was shared.
+    Without them the export is the default route between the waypoints."""
+
     def rg_chunks(self) -> list[str]:
         """Split ``rc`` back into one absolute geometry code per waypoint.
 

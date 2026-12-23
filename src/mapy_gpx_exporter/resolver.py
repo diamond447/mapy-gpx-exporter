@@ -172,6 +172,45 @@ def _parse_profile_code(pairs: list[tuple[str, str]]) -> int:
     return LEGACY_PROFILE_CODES.get(profile_code, profile_code)
 
 
+def _parse_planner_options(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Translate the rest of the shared planner state for ``tplannerexport``.
+
+    The same translation as in Mapy.com's own web app, when it downloads a GPX:
+    ``rwp`` is the chosen alternative, ``rt`` a planned round trip and ``rbf`` the
+    avoid/allow flags. ``xc`` lists the countries to avoid.
+    """
+    options: list[tuple[str, str]] = []
+    if alternative := _query_value(pairs, "rwp"):
+        options.append(("rp_aw", alternative))
+
+    trip_raw = next((value for name, value in pairs if name == "rt" and value), None)
+    if trip_raw:
+        try:
+            trip = json.loads(trip_raw)
+            criterion = int(trip["t"])
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ShortLinkResolutionError(
+                f"Could not parse 'rt' JSON in redirect target: {trip_raw!r}"
+            ) from exc
+        options.append(("tp_c", str(LEGACY_PROFILE_CODES.get(criterion, criterion))))
+        if waypoints := trip.get("twp"):
+            options.append(("tp_w", str(waypoints)))
+        options.append(("tp_i", str(trip.get("ti") or 0)))
+
+    flags = _query_value(pairs, "rbf") or ""
+    options.extend(("rbf", flag) for flag in flags.split(",") if flag)
+
+    countries_raw = _query_value(pairs, "xc")
+    if countries_raw:
+        try:
+            countries = json.loads(countries_raw)
+        except ValueError:
+            countries = None
+        if isinstance(countries, list):
+            options.extend(("xc", str(country)) for country in countries)
+    return options
+
+
 def parse_route_from_location(location: str) -> RouteParams:
     """Parse a Mapy.com planner URL (the redirect target) into RouteParams.
 
@@ -193,7 +232,13 @@ def parse_route_from_location(location: str) -> RouteParams:
     if rc:
         rs = [v for k, v in pairs if k == "rs"]
         ri = [v for k, v in pairs if k == "ri"]
-        return RouteParams(rc=rc, rs=rs, ri=ri, profile_code=_parse_profile_code(pairs))
+        return RouteParams(
+            rc=rc,
+            rs=rs,
+            ri=ri,
+            profile_code=_parse_profile_code(pairs),
+            planner_options=_parse_planner_options(pairs),
+        )
 
     if _is_map_place_url(location):
         return parse_map_place_url(location)
