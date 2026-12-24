@@ -311,9 +311,12 @@ def _altitude_parts(track: list[GeometryPoint]) -> list[list[GeometryPoint]]:
     part_length = total / max(1, math.ceil(total / _ALTITUDE_PART_M))
     parts: list[list[GeometryPoint]] = [[track[0]]]
     length = 0.0
+    boundary = part_length
     for (previous, point), step in zip(pairwise(track), steps, strict=True):
-        if length >= part_length * len(parts):
+        if length >= boundary > 0:
             parts.append([previous])
+            while boundary <= length:  # a gap in the recording can span several parts
+                boundary += part_length
         parts[-1].append(point)
         length += step
     return parts

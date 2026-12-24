@@ -231,3 +231,9 @@ def test_altitude_parts_have_no_short_rest() -> None:
     track = [*_straight_track(80), (49.0 + 80.0004 / 111.195, 16.0)]
     parts = _altitude_parts(track)
     assert [len(part) - 1 for part in parts] == pytest.approx([27, 27, 27], abs=1)
+
+
+def test_altitude_parts_after_a_gap_have_no_short_rest() -> None:
+    before = [(49.0 + 2 * i / 111_195, 16.0) for i in range(500)]
+    track = [*before, *[(lat + 1, lon) for lat, lon in before]]
+    assert min(len(part) for part in _altitude_parts(track)) > 400

@@ -233,6 +233,19 @@ def test_resolve_short_link_follows_a_redirect_to_a_bare_path() -> None:
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    ("status", "message"), [(200, "leads to a map without a route"), (503, "failed with HTTP 503")]
+)
+def test_resolve_short_link_tells_no_route_from_a_failure(status: int, message: str) -> None:
+    respx.get("https://mapy.com/s/place").mock(
+        return_value=httpx.Response(301, headers={"Location": "https://mapy.com/en/zakladni?x=1"})
+    )
+    respx.get("https://mapy.com/en/zakladni?x=1").mock(return_value=httpx.Response(status))
+    with httpx.Client() as client, pytest.raises(ShortLinkResolutionError, match=message):
+        resolve_short_link(client, "https://mapy.com/s/place")
+
+
+@respx.mock
 def test_resolve_short_link_raises_on_non_redirect() -> None:
     respx.get("https://mapy.com/s/expired").mock(return_value=httpx.Response(404))
 

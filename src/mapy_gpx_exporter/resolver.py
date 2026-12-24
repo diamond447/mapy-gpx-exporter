@@ -321,7 +321,9 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
 
         if response.status_code not in _REDIRECT_STATUS_CODES:
             raise ShortLinkResolutionError(
-                f"{short_url} leads to a map without a route (HTTP {response.status_code})"
+                f"{short_url} leads to a map without a route"
+                if response.status_code == 200
+                else f"Request to {location} failed with HTTP {response.status_code}"
             )
 
         location = _redirect_target(short_url, response)
@@ -390,7 +392,9 @@ async def async_resolve_short_link(
 
         if response.status_code not in _REDIRECT_STATUS_CODES:
             raise ShortLinkResolutionError(
-                f"{short_url} leads to a map without a route (HTTP {response.status_code})"
+                f"{short_url} leads to a map without a route"
+                if response.status_code == 200
+                else f"Request to {location} failed with HTTP {response.status_code}"
             )
 
         location = _redirect_target(short_url, response)
