@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import typing
 import uuid
 from dataclasses import replace
@@ -126,7 +127,7 @@ def _prepare_request(place_id: str, lang: str, pyfrpc: typing.Any) -> bytes:
         name="detail",
         args=(
             "base",
-            int(place_id) if place_id.isdigit() else place_id,
+            int(place_id) if re.fullmatch("[0-9]{1,18}", place_id) else place_id,
             {"lang": [lang]},
         ),
     )

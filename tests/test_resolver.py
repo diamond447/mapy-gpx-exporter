@@ -417,3 +417,30 @@ def test_plain_route_has_no_planner_options() -> None:
     )
 
     assert parse_route_from_location(location).planner_options == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://mapy.com:x/s/abc",
+        "https://mapy.com/s/a\x01",
+        "https://mapy.com/s/" + "a" * 70_000,
+        'https://mapy.com/en/turisticka?rc=9rbhVxVJpgS9gog&mrp={"c":[1]}',
+        'https://mapy.com/en/turisticka?rc=9rbhVxVJpgS9gog&mrp={"c":null}',
+    ],
+    ids=["port", "control character", "too long", "profile list", "profile null"],
+)
+def test_malformed_links_raise_the_domain_error(url: str) -> None:
+    with httpx.Client() as client, pytest.raises(ShortLinkResolutionError):
+        resolve_short_link(client, url)
+
+
+@respx.mock
+@pytest.mark.parametrize("place_id", ["2139764", "9" * 30, "%C2%B2"])
+def test_a_link_copied_with_diacritics_or_an_odd_id_is_asked_about(place_id: str) -> None:
+    # Browsers can copy the address decoded; it goes into the Referer header.
+    request = respx.post("https://mapy.com/api/poiagg").respond(500)
+    url = f" https://mapy.com/zakladni?source=base&id={place_id}&q=vůznice"
+    with httpx.Client() as client, pytest.raises(ShortLinkResolutionError, match="Failed to fetch"):
+        resolve_short_link(client, url)
+    assert request.calls.last.request.headers["Referer"].endswith("&q=v%C5%AFznice")

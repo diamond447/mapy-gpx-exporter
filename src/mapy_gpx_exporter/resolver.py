@@ -26,11 +26,14 @@ _SID_ENDPOINT = "https://mapy.com/api/sm/long/"
 _SID_PATTERN = re.compile(r"[0-9A-Za-z]{1,64}")
 
 
-def _validate_mapy_url(location: str) -> None:
+def _validate_mapy_url(location: str) -> str:
+    """Return the link in ASCII, as it can go into a header, or raise a domain error."""
+    location = location.strip()
     try:
         parsed = urlparse(location)
         hostname = (parsed.hostname or "").lower().rstrip(".")
-    except ValueError as exc:
+        ascii_url = str(httpx.URL(location))
+    except (ValueError, httpx.InvalidURL) as exc:
         # urllib rejects malformed netlocs (e.g. bad IPv6 brackets or
         # NFKC-normalising characters) with ValueError; keep the domain error.
         raise ShortLinkResolutionError(
@@ -48,6 +51,7 @@ def _validate_mapy_url(location: str) -> None:
         raise ShortLinkResolutionError(
             f"Only HTTPS Mapy.com/Mapy.cz URLs are supported: {location}"
         )
+    return ascii_url
 
 
 def _query_value(pairs: list[tuple[str, str]], key: str) -> str | None:
@@ -61,10 +65,10 @@ def _redirect_target(short_url: str, response: httpx.Response) -> str | None:
     # Mapy.com sends some working links to a bare path ("/en/turisticka?...&rc=..."), and
     # unknown or deleted ones to the path of its shortener ("/v1/siduri/short/").
     try:
-        target: str = urljoin(str(response.url), location)
+        target = urljoin(str(response.url), location)
     except ValueError as exc:
         raise ShortLinkResolutionError(f"Invalid redirect from {short_url}") from exc
-    _validate_mapy_url(target)
+    target = _validate_mapy_url(target)
     if urlparse(target).path.startswith("/v1/siduri/"):
         raise LinkNotFoundError(f"Mapy.com has no route behind {short_url}")
     return target
@@ -104,8 +108,7 @@ def _sid_location(location: str, response: httpx.Response) -> str:
         raise ShortLinkResolutionError(
             f"Saved route lookup for {location} failed with HTTP {response.status_code}"
         )
-    expanded = urljoin(location, stored)
-    _validate_mapy_url(expanded)
+    expanded = _validate_mapy_url(urljoin(location, stored))
     if "sid" in {name for name, _ in parse_qsl(urlparse(expanded).query)}:
         raise ShortLinkResolutionError(f"Saved route for {location} points to another saved route")
     return expanded
@@ -180,8 +183,8 @@ def _parse_profile_code(pairs: list[tuple[str, str]]) -> int:
     mrp_raw = next((v for k, v in pairs if k == "mrp"), None)
     if mrp_raw:
         try:
-            profile_code = json.loads(mrp_raw).get("c", profile_code)
-        except (json.JSONDecodeError, AttributeError) as exc:
+            profile_code = int(json.loads(mrp_raw).get("c", profile_code))
+        except (ValueError, AttributeError, TypeError, OverflowError) as exc:
             raise ShortLinkResolutionError(
                 f"Could not parse 'mrp' JSON in redirect target: {mrp_raw!r}"
             ) from exc
@@ -284,7 +287,7 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
         ShortLinkResolutionError: If the link doesn't redirect as expected,
             or the redirect target is missing required route parameters.
     """
-    _validate_mapy_url(short_url)
+    short_url = _validate_mapy_url(short_url)
 
     # If the user pasted a long link directly, it might already contain the parameters.
     # Long links return 200 OK because they are the actual SPA HTML page.
@@ -358,7 +361,7 @@ async def async_resolve_short_link(
         ShortLinkResolutionError: If the link doesn't redirect as expected,
             or the redirect target is missing required route parameters.
     """
-    _validate_mapy_url(short_url)
+    short_url = _validate_mapy_url(short_url)
 
     if _is_route_target(short_url):
         short_url = await _async_expand_sid(client, short_url)
