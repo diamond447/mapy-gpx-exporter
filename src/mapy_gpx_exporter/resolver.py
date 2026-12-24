@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 import httpx
 
-from .exceptions import ShortLinkResolutionError
+from .exceptions import LinkNotFoundError, ShortLinkResolutionError
 from .models import RouteParams
 from .place_resolver import async_resolve_map_place, resolve_map_place
 
@@ -52,6 +52,14 @@ def _validate_mapy_url(location: str) -> None:
 
 def _query_value(pairs: list[tuple[str, str]], key: str) -> str | None:
     return next((value for name, value in pairs if name == key), None)
+
+
+def _check_redirect(short_url: str, location: str) -> None:
+    # A link to a route leads to a whole address, an unknown or deleted one to the bare
+    # path of the shortener ("/v1/siduri/short/").
+    if location.startswith("/") and not location.startswith("//"):
+        raise LinkNotFoundError(f"Mapy.com has no route behind {short_url}")
+    _validate_mapy_url(location)
 
 
 def _is_map_place_url(location: str) -> bool:
@@ -295,7 +303,7 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
 
     location = response.headers.get("location")
     if location:
-        _validate_mapy_url(location)
+        _check_redirect(short_url, location)
 
     # Follow redirects until we get the actual route parameters or hit a max limit
     redirects = 0
@@ -312,7 +320,7 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
 
         location = response.headers.get("location")
         if location:
-            _validate_mapy_url(location)
+            _check_redirect(short_url, location)
         redirects += 1
 
     if not location:
@@ -369,7 +377,7 @@ async def async_resolve_short_link(
 
     location = response.headers.get("location")
     if location:
-        _validate_mapy_url(location)
+        _check_redirect(short_url, location)
 
     redirects = 0
     while location and not _is_route_target(location) and redirects < 5:
@@ -385,7 +393,7 @@ async def async_resolve_short_link(
 
         location = response.headers.get("location")
         if location:
-            _validate_mapy_url(location)
+            _check_redirect(short_url, location)
         redirects += 1
 
     if not location:

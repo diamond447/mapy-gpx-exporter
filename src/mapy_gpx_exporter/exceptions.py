@@ -24,6 +24,10 @@ class ShortLinkResolutionError(MapyGpxError):
     parameters (e.g. link expired, unexpected response shape)."""
 
 
+class LinkNotFoundError(ShortLinkResolutionError):
+    """Raised when Mapy.com has no route behind a share link (any more)."""
+
+
 class GpxExportError(MapyGpxError):
     """Raised when the GPX export request fails or returns an unexpected
     content type."""

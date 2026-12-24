@@ -8,6 +8,7 @@ from ._version import VERSION as _VERSION
 from .client import AsyncMapyGpxClient, MapyGpxClient, save_gpx
 from .exceptions import (
     GpxExportError,
+    LinkNotFoundError,
     MapyGpxError,
     MissingOptionalDependencyError,
     ShortLinkResolutionError,
@@ -19,6 +20,7 @@ __all__ = [
     "MapyGpxClient",
     "save_gpx",
     "GpxExportError",
+    "LinkNotFoundError",
     "MapyGpxError",
     "MissingOptionalDependencyError",
     "ShortLinkResolutionError",

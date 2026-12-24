@@ -72,6 +72,10 @@ fragments are ignored. If a filename collides with another route or an
 existing file, a deterministic suffix is added (`name-2.gpx`, `name-3.gpx`,
 and so on), so existing output is never overwritten.
 
+Every file is written as soon as it is downloaded. To finish a batch that was
+interrupted or had failures, run it again with `--skip-existing`: it only
+fetches the links of the same list whose file is missing.
+
 ## Library usage
 
 ```python

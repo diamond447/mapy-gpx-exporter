@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 import typer
 from rich.console import Console
 from rich.markup import escape
-from rich.progress import track
+from rich.progress import Progress
 
 from .client import AsyncMapyGpxClient, MapyGpxClient
 from .exceptions import MapyGpxError
@@ -49,11 +49,15 @@ def _slug_from_url(url: str) -> str:
     return f"{name}.gpx"
 
 
-def _collision_path(path: Path, reserved: set[Path]) -> Path:
-    """Choose a deterministic, unused path, reserving it for this batch."""
+def _collision_path(path: Path, reserved: set[Path], *, reuse: bool = False) -> Path:
+    """Choose a deterministic path, reserving it for this batch.
+
+    It is one that no file has yet, unless *reuse* is set: then the same list of
+    links gets the same paths every time.
+    """
     candidate = path
     suffix = 2
-    while candidate.exists() or candidate in reserved:
+    while candidate in reserved or (not reuse and candidate.exists()):
         candidate = path.with_name(f"{path.stem}-{suffix}{path.suffix}")
         suffix += 1
     reserved.add(candidate)
@@ -107,6 +111,11 @@ def batch(
     links_file: Path = typer.Argument(..., help="Text file with one share link per line."),
     out_dir: Path = typer.Option(Path("./gpx"), "--out-dir", "-o"),
     concurrency: int = typer.Option(5, "--concurrency", "-c"),
+    skip_existing: bool = typer.Option(
+        False,
+        "--skip-existing",
+        help="Leave out links whose file is already there, to finish an earlier run.",
+    ),
 ) -> None:
     """Export many routes concurrently to a directory."""
     if concurrency < 1:
@@ -132,34 +141,51 @@ def batch(
         console.print(f"Error: could not create output directory {out_dir}: {exc}", markup=False)
         raise typer.Exit(code=1) from exc
 
-    async def _run() -> list[tuple[str, bytes | Exception]]:
-        async with AsyncMapyGpxClient(max_concurrent=concurrency) as client:
-            return await client.fetch_many(urls)
-
-    results = asyncio.run(_run())
-
-    failures = 0
+    # Names are given out before the downloads, so they do not depend on which is faster.
     reserved_paths: set[Path] = set()
-    for url, result in track(results, description="Writing files..."):
-        if isinstance(result, Exception):
-            # Escape exception text so package extras such as [frpc] remain
-            # visible while the failure label retains its styling.
-            console.print(f"[red]FAILED[/red] {escape(url)}: {escape(str(result))}")
-            failures += 1
-            continue
-        path = _collision_path(out_dir / _slug_from_url(url), reserved_paths)
-        try:
-            _write_exclusive(path, result)
-        except OSError as exc:
-            console.print(
-                f"[red]FAILED[/red] {escape(url)}: "
-                f"could not write {escape(str(path))}: {escape(str(exc))}"
-            )
-            failures += 1
+    jobs = [
+        (url, _collision_path(out_dir / _slug_from_url(url), reserved_paths, reuse=skip_existing))
+        for url in urls
+    ]
+    if skip_existing:
+        jobs = [(url, path) for url, path in jobs if not path.exists()]
+        if len(jobs) < len(urls):
+            console.print(f"{len(urls) - len(jobs)} already there, skipped.")
+
+    async def _run(progress: Progress) -> int:
+        task = progress.add_task("Exporting...", total=len(jobs))
+        failures = 0
+
+        async def _one(client: AsyncMapyGpxClient, url: str, path: Path) -> None:
+            nonlocal failures
+            problem = ""
+            try:
+                content = await client.fetch_gpx(url)
+            except Exception as exc:  # noqa: BLE001 - one bad link must not end the batch
+                problem = str(exc) or type(exc).__name__
+            else:
+                try:
+                    # Written at once: an interrupted batch keeps what it has.
+                    _write_exclusive(path, content)
+                except OSError as exc:
+                    problem = f"could not write {path}: {exc}"
+            if problem:
+                # Escape exception text so package extras such as [frpc] remain
+                # visible while the failure label retains its styling.
+                progress.console.print(f"[red]FAILED[/red] {escape(url)}: {escape(problem)}")
+                failures += 1
+            progress.advance(task)
+
+        async with AsyncMapyGpxClient(max_concurrent=concurrency) as client:
+            await asyncio.gather(*(_one(client, url, path) for url, path in jobs))
+        return failures
+
+    with Progress(console=console) as progress:
+        failures = asyncio.run(_run(progress))
 
     console.print(
-        f"[green]{len(urls) - failures} succeeded[/green], "
-        f"[red]{failures} failed[/red] out of {len(urls)}."
+        f"[green]{len(jobs) - failures} succeeded[/green], "
+        f"[red]{failures} failed[/red] out of {len(jobs)}."
     )
     if failures:
         raise typer.Exit(code=1)

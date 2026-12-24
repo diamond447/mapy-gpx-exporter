@@ -5,7 +5,11 @@ import pyfrpc  # type: ignore[import-untyped]
 import pytest
 import respx
 
-from mapy_gpx_exporter.exceptions import MissingOptionalDependencyError, ShortLinkResolutionError
+from mapy_gpx_exporter.exceptions import (
+    LinkNotFoundError,
+    MissingOptionalDependencyError,
+    ShortLinkResolutionError,
+)
 from mapy_gpx_exporter.exporter import build_export_params
 from mapy_gpx_exporter.models import RouteParams
 from mapy_gpx_exporter.resolver import (
@@ -198,6 +202,23 @@ def test_resolve_short_link_follows_single_redirect() -> None:
         route = resolve_short_link(client, "https://mapy.com/s/mukekodezu")
 
     assert route.rc == "9mR.HxU17l9mw.Hx8m7L"
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize("url", ["https://mapy.com/s/deleted", "https://mapy.cz/s/deleted"])
+async def test_unknown_link_is_reported_as_such(url: str) -> None:
+    respx.get("https://mapy.cz/s/deleted").mock(
+        return_value=httpx.Response(301, headers={"Location": "https://mapy.com/s/deleted"})
+    )
+    respx.get("https://mapy.com/s/deleted").mock(
+        return_value=httpx.Response(301, headers={"Location": "/v1/siduri/short/"})
+    )
+    with httpx.Client() as client, pytest.raises(LinkNotFoundError, match="no route behind"):
+        resolve_short_link(client, url)
+    async with httpx.AsyncClient() as async_client:
+        with pytest.raises(LinkNotFoundError, match="no route behind"):
+            await async_resolve_short_link(async_client, url)
 
 
 @respx.mock

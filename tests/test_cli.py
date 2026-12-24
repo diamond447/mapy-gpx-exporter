@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 
@@ -59,9 +60,11 @@ class StubAsyncMapyGpxClient:
     async def __aexit__(self, *exc_info: object) -> None:
         pass
 
-    async def fetch_many(self, urls: list[str]) -> list[tuple[str, bytes | Exception]]:
-        assert [url for url, _ in self.results] == urls
-        return self.results
+    async def fetch_gpx(self, url: str) -> bytes:
+        result = dict(self.results)[url]
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
 
 def test_export_writes_gpx_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -182,6 +185,47 @@ def test_batch_ignores_indented_comments_and_uses_deterministic_collisions(
     assert (out_dir / "route-2.gpx").read_bytes() == b"first"
     assert (out_dir / "route-3.gpx").read_bytes() == b"second"
     assert "2 succeeded, 0 failed out of 2." in result.stdout
+
+
+def test_interrupted_batch_keeps_its_files_and_can_be_finished(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The planner links share a name; each must get the same one in both runs.
+    urls = [
+        "https://mapy.com/s/first",
+        "https://mapy.com/turisticka?rc=a",
+        "https://mapy.com/turisticka?rc=b",
+    ]
+    links_file = tmp_path / "links.txt"
+    links_file.write_text("\n".join(urls) + "\n")
+    out_dir = tmp_path / "gpx"
+    asked: list[str] = []
+
+    class Client(StubAsyncMapyGpxClient):
+        interrupted = True
+
+        async def fetch_gpx(self, url: str) -> bytes:
+            asked.append(url)
+            if url == urls[1] and Client.interrupted:
+                await asyncio.sleep(0.05)
+                raise KeyboardInterrupt
+            return url.encode()
+
+    monkeypatch.setattr(cli, "AsyncMapyGpxClient", lambda max_concurrent: Client([], 1))
+    arguments = ["batch", str(links_file), "--out-dir", str(out_dir), "--skip-existing"]
+
+    assert runner.invoke(cli.app, arguments).exit_code != 0
+    assert {path.name for path in out_dir.iterdir()} == {"first.gpx", "turisticka-2.gpx"}
+
+    Client.interrupted = False
+    asked.clear()
+    result = runner.invoke(cli.app, arguments)
+
+    assert result.exit_code == 0
+    assert asked == [urls[1]]
+    assert (out_dir / "turisticka.gpx").read_text() == urls[1]
+    assert (out_dir / "turisticka-2.gpx").read_text() == urls[2]
+    assert "2 already there, skipped." in result.stdout
 
 
 def test_batch_reports_input_read_error_without_traceback(
