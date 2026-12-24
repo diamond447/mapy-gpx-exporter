@@ -2,12 +2,14 @@
 
 import typing
 import uuid
+from dataclasses import replace
 
 import httpx
 
 from .decoder import decode_mapy_geometry, interpolate_elevation
 from .exceptions import MissingOptionalDependencyError, ShortLinkResolutionError
 from .models import GeometryPoint, RouteParams
+from .place_resolver import add_altitude, async_add_altitude
 
 
 def _require_pyfrpc() -> typing.Any:
@@ -226,7 +228,12 @@ def resolve_dim_link(client: httpx.Client, location: str, dim_id: str) -> RouteP
     except httpx.HTTPError as exc:
         raise ShortLinkResolutionError(f"Failed to fetch mapybox-ng FRPC: {exc}") from exc
 
-    return _parse_dim_response(response.content, dim_id, pyfrpc)
+    route = _parse_dim_response(response.content, dim_id, pyfrpc)
+    track = route.geometry_points or []
+    if any(len(point) >= 3 for point in track):
+        return route
+    # Recorded and imported tracks are saved without a profile.
+    return replace(route, geometry_points=add_altitude(client, location, track, pyfrpc))
 
 
 async def async_resolve_dim_link(
@@ -247,4 +254,9 @@ async def async_resolve_dim_link(
     except httpx.HTTPError as exc:
         raise ShortLinkResolutionError(f"Failed to fetch mapybox-ng FRPC: {exc}") from exc
 
-    return _parse_dim_response(response.content, dim_id, pyfrpc)
+    route = _parse_dim_response(response.content, dim_id, pyfrpc)
+    track = route.geometry_points or []
+    if any(len(point) >= 3 for point in track):
+        return route
+    # Recorded and imported tracks are saved without a profile.
+    return replace(route, geometry_points=await async_add_altitude(client, location, track, pyfrpc))

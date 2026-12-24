@@ -6,6 +6,7 @@ import math
 import typing
 import uuid
 from dataclasses import replace
+from itertools import pairwise
 
 import httpx
 
@@ -20,6 +21,10 @@ from .models import GeometryPoint, RouteParams
 
 _POI_URL = "https://mapy.com/api/poiagg"
 _ALTITUDE_URL = "https://mapy.com/api/altitude"
+# The profile service returns 100 samples however long the path is. Over 40 km that
+# is one per 400 m, which gives about the climb Mapy.com's own GPX export gives;
+# shorter parts count every ripple of the terrain model, longer ones miss hills.
+_ALTITUDE_PART_M = 40_000
 
 
 def _require_pyfrpc() -> typing.Any:
@@ -293,6 +298,47 @@ async def _async_resolve_altitude(
         await _async_resolve_altitude_segment(client, location, segment, pyfrpc)
         for segment in geometry_segments
     ]
+
+
+def _altitude_parts(track: list[GeometryPoint]) -> list[list[GeometryPoint]]:
+    """Cut a track into parts that share their boundary points."""
+    parts: list[list[GeometryPoint]] = [[track[0]]]
+    length = 0.0
+    for previous, point in pairwise(track):
+        if length >= _ALTITUDE_PART_M:
+            parts.append([previous])
+            length = 0.0
+        parts[-1].append(point)
+        length += haversine_distance(previous[0], previous[1], point[0], point[1])
+    return parts
+
+
+def _join_altitude_parts(
+    track: list[GeometryPoint], parts: list[list[GeometryPoint]]
+) -> list[GeometryPoint]:
+    """Join the parts again; a profile with holes is worse than none."""
+    joined = parts[0] + [point for part in parts[1:] for point in part[1:]]
+    return joined if all(len(point) >= 3 for point in joined) else track
+
+
+def add_altitude(
+    client: httpx.Client, location: str, track: list[GeometryPoint], pyfrpc: typing.Any
+) -> list[GeometryPoint]:
+    """Look up the elevations of a track that came without any, or return it as it is."""
+    if len(track) < 2:
+        return track
+    parts = _resolve_altitude(client, location, _altitude_parts(track), pyfrpc)
+    return _join_altitude_parts(track, parts)
+
+
+async def async_add_altitude(
+    client: httpx.AsyncClient, location: str, track: list[GeometryPoint], pyfrpc: typing.Any
+) -> list[GeometryPoint]:
+    """Async equivalent of :func:`add_altitude`."""
+    if len(track) < 2:
+        return track
+    parts = await _async_resolve_altitude(client, location, _altitude_parts(track), pyfrpc)
+    return _join_altitude_parts(track, parts)
 
 
 def resolve_map_place(

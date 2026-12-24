@@ -6,9 +6,11 @@ import pytest
 import respx
 
 from mapy_gpx_exporter import MissingOptionalDependencyError
+from mapy_gpx_exporter.decoder import decode_mapy_geometry
 from mapy_gpx_exporter.exceptions import ShortLinkResolutionError
 from mapy_gpx_exporter.exporter import build_local_gpx
 from mapy_gpx_exporter.frpc_resolver import async_resolve_dim_link, resolve_dim_link
+from mapy_gpx_exporter.place_resolver import add_altitude
 
 
 @respx.mock
@@ -181,3 +183,45 @@ async def test_async_resolve_dim_link_missing_pyfrpc_does_not_make_request(
     assert 'uv pip install "mapy-gpx-exporter[frpc]"' in str(exc_info.value)
     assert 'pip install "mapy-gpx-exporter[frpc]"' in str(exc_info.value)
     assert not respx.calls
+
+
+def _straight_track(kilometres: int) -> list[tuple[float, float]]:
+    return [(49.0 + step / 111.195, 16.0) for step in range(kilometres + 1)]
+
+
+def _profile_response(request: httpx.Request) -> httpx.Response:
+    """Answer like the profile service: a climb of 1 m per km of the asked path."""
+    geometry = pyfrpc.decode(request.content).args[0]
+    path = decode_mapy_geometry(geometry)
+    samples = [
+        {"lat": lat, "lon": lon, "alt": (lat - 49.0) * 111.195 + 100, "dist": 0 if i == 0 else 1000}
+        for i, (lat, lon) in enumerate(path)
+    ]
+    body = {"altitude": {"data": samples, "length": 1000.0 * (len(path) - 1)}}
+    return httpx.Response(
+        200, content=bytes(pyfrpc.encode(pyfrpc.FrpcResponse([body]), version=0x0201))
+    )
+
+
+@respx.mock
+def test_altitude_of_a_long_track_is_asked_in_parts() -> None:
+    call = respx.post("https://mapy.com/api/altitude").mock(side_effect=_profile_response)
+    track = _straight_track(100)
+    with httpx.Client() as client:
+        result = add_altitude(client, "https://mapy.com/", [*track], pyfrpc)
+
+    assert call.call_count == 3
+    assert [point[:2] for point in result] == track
+    elevations = [point[2] for point in result if len(point) == 3]
+    assert elevations == pytest.approx([100 + step for step in range(101)], abs=0.1)
+
+
+@respx.mock
+def test_altitude_with_a_missing_part_is_left_out() -> None:
+    answers = iter([_profile_response, lambda _: httpx.Response(503), _profile_response])
+    respx.post("https://mapy.com/api/altitude").mock(
+        side_effect=lambda request: next(answers)(request)
+    )
+    track = _straight_track(100)
+    with httpx.Client() as client:
+        assert add_altitude(client, "https://mapy.com/", [*track], pyfrpc) == track
