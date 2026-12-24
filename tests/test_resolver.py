@@ -222,6 +222,17 @@ async def test_unknown_link_is_reported_as_such(url: str) -> None:
 
 
 @respx.mock
+def test_resolve_short_link_follows_a_redirect_to_a_bare_path() -> None:
+    respx.get("https://mapy.com/s/relative").mock(
+        return_value=httpx.Response(
+            301, headers={"Location": "/en/turisticka?planovani-trasy&rc=9hChxxXvtO"}
+        )
+    )
+    with httpx.Client() as client:
+        assert resolve_short_link(client, "https://mapy.com/s/relative").rc == "9hChxxXvtO"
+
+
+@respx.mock
 def test_resolve_short_link_raises_on_non_redirect() -> None:
     respx.get("https://mapy.com/s/expired").mock(return_value=httpx.Response(404))
 

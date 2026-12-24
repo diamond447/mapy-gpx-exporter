@@ -54,12 +54,20 @@ def _query_value(pairs: list[tuple[str, str]], key: str) -> str | None:
     return next((value for name, value in pairs if name == key), None)
 
 
-def _check_redirect(short_url: str, location: str) -> None:
-    # A link to a route leads to a whole address, an unknown or deleted one to the bare
-    # path of the shortener ("/v1/siduri/short/").
-    if location.startswith("/") and not location.startswith("//"):
+def _redirect_target(short_url: str, response: httpx.Response) -> str | None:
+    location = response.headers.get("location")
+    if not location:
+        return None
+    # Mapy.com sends some working links to a bare path ("/en/turisticka?...&rc=..."), and
+    # unknown or deleted ones to the path of its shortener ("/v1/siduri/short/").
+    try:
+        target: str = urljoin(str(response.url), location)
+    except ValueError as exc:
+        raise ShortLinkResolutionError(f"Invalid redirect from {short_url}") from exc
+    _validate_mapy_url(target)
+    if urlparse(target).path.startswith("/v1/siduri/"):
         raise LinkNotFoundError(f"Mapy.com has no route behind {short_url}")
-    _validate_mapy_url(location)
+    return target
 
 
 def _is_map_place_url(location: str) -> bool:
@@ -196,7 +204,7 @@ def _parse_planner_options(pairs: list[tuple[str, str]]) -> list[tuple[str, str]
         try:
             trip = json.loads(trip_raw)
             criterion = int(trip["t"])
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
             raise ShortLinkResolutionError(
                 f"Could not parse 'rt' JSON in redirect target: {trip_raw!r}"
             ) from exc
@@ -301,9 +309,7 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
             f"Expected a redirect from {short_url}, got HTTP {response.status_code}"
         )
 
-    location = response.headers.get("location")
-    if location:
-        _check_redirect(short_url, location)
+    location = _redirect_target(short_url, response)
 
     # Follow redirects until we get the actual route parameters or hit a max limit
     redirects = 0
@@ -315,12 +321,10 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
 
         if response.status_code not in _REDIRECT_STATUS_CODES:
             raise ShortLinkResolutionError(
-                f"Expected a redirect while following {location}, got HTTP {response.status_code}"
+                f"{short_url} leads to a map without a route (HTTP {response.status_code})"
             )
 
-        location = response.headers.get("location")
-        if location:
-            _check_redirect(short_url, location)
+        location = _redirect_target(short_url, response)
         redirects += 1
 
     if not location:
@@ -375,9 +379,7 @@ async def async_resolve_short_link(
             f"Expected a redirect from {short_url}, got HTTP {response.status_code}"
         )
 
-    location = response.headers.get("location")
-    if location:
-        _check_redirect(short_url, location)
+    location = _redirect_target(short_url, response)
 
     redirects = 0
     while location and not _is_route_target(location) and redirects < 5:
@@ -388,12 +390,10 @@ async def async_resolve_short_link(
 
         if response.status_code not in _REDIRECT_STATUS_CODES:
             raise ShortLinkResolutionError(
-                f"Expected a redirect while following {location}, got HTTP {response.status_code}"
+                f"{short_url} leads to a map without a route (HTTP {response.status_code})"
             )
 
-        location = response.headers.get("location")
-        if location:
-            _check_redirect(short_url, location)
+        location = _redirect_target(short_url, response)
         redirects += 1
 
     if not location:

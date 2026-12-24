@@ -140,7 +140,7 @@ def test_batch_writes_all_successful_exports(
 def test_batch_writes_successes_and_reports_partial_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    urls = ["https://mapy.com/s/good", "https://mapy.com/s/bad"]
+    urls = ["https://mapy.com/s/good", "https://[mapy.com/s/bad"]
     links_file = tmp_path / "links.txt"
     links_file.write_text("\n".join(urls) + "\n")
     out_dir = tmp_path / "gpx"

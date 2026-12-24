@@ -10,7 +10,7 @@ from mapy_gpx_exporter.decoder import decode_mapy_geometry
 from mapy_gpx_exporter.exceptions import ShortLinkResolutionError
 from mapy_gpx_exporter.exporter import build_local_gpx
 from mapy_gpx_exporter.frpc_resolver import async_resolve_dim_link, resolve_dim_link
-from mapy_gpx_exporter.place_resolver import add_altitude
+from mapy_gpx_exporter.place_resolver import _altitude_parts, add_altitude
 
 
 @respx.mock
@@ -225,3 +225,9 @@ def test_altitude_with_a_missing_part_is_left_out() -> None:
     track = _straight_track(100)
     with httpx.Client() as client:
         assert add_altitude(client, "https://mapy.com/", [*track], pyfrpc) == track
+
+
+def test_altitude_parts_have_no_short_rest() -> None:
+    track = [*_straight_track(80), (49.0 + 80.0004 / 111.195, 16.0)]
+    parts = _altitude_parts(track)
+    assert [len(part) - 1 for part in parts] == pytest.approx([27, 27, 27], abs=1)

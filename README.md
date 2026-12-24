@@ -74,7 +74,8 @@ and so on), so existing output is never overwritten.
 
 Every file is written as soon as it is downloaded. To finish a batch that was
 interrupted or had failures, run it again with `--skip-existing`: it only
-fetches the links of the same list whose file is missing.
+fetches the links of the same list whose file is missing. Add new links at the
+end: links without an id in their path get their file names by position.
 
 ## Library usage
 
@@ -116,6 +117,8 @@ asyncio.run(main())
   endpoints. Their line geometry is exported as a track with elevations when the profile is
   available and validated; objects without line geometry are exported as waypoints.
 - Route and object links require the optional FRPC support when Mapy.com returns FastRPC data.
+- A shared alternative of a route that Mapy.com can no longer compute is exported as the default
+  route; Mapy.com does not report the difference.
 - No authentication support — routes that require a logged-in session and are strictly private won't export.
 - This relies on an undocumented, unofficial endpoint and reverse-engineered formats. Mapy.com can
   change it at any time without notice.

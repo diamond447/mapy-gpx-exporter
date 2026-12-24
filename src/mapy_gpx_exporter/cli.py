@@ -26,7 +26,10 @@ def _slug_from_url(url: str) -> str:
     fragments are deliberately ignored because they are not part of the
     route's name and may contain characters that are unsafe in filenames.
     """
-    path = urlsplit(url).path.rstrip("/")
+    try:
+        path = urlsplit(url).path.rstrip("/")
+    except ValueError:  # such a line only fails its own download
+        path = ""
     name = unquote(path.rsplit("/", 1)[-1])
     if path == "/s":
         name = ""

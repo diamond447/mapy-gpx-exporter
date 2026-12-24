@@ -301,24 +301,30 @@ async def _async_resolve_altitude(
 
 
 def _altitude_parts(track: list[GeometryPoint]) -> list[list[GeometryPoint]]:
-    """Cut a track into parts that share their boundary points."""
+    """Cut a track into parts of equal length that share their boundary points.
+
+    A short rest would not do: the service rounds coordinates, so the length it reports
+    for a few metres differs too much from ours and its elevations are refused.
+    """
+    steps = [haversine_distance(a[0], a[1], b[0], b[1]) for a, b in pairwise(track)]
+    total = sum(steps)
+    part_length = total / max(1, math.ceil(total / _ALTITUDE_PART_M))
     parts: list[list[GeometryPoint]] = [[track[0]]]
     length = 0.0
-    for previous, point in pairwise(track):
-        if length >= _ALTITUDE_PART_M:
+    for (previous, point), step in zip(pairwise(track), steps, strict=True):
+        if length >= part_length * len(parts):
             parts.append([previous])
-            length = 0.0
         parts[-1].append(point)
-        length += haversine_distance(previous[0], previous[1], point[0], point[1])
+        length += step
     return parts
 
 
-def _join_altitude_parts(
-    track: list[GeometryPoint], parts: list[list[GeometryPoint]]
-) -> list[GeometryPoint]:
-    """Join the parts again; a profile with holes is worse than none."""
-    joined = parts[0] + [point for part in parts[1:] for point in part[1:]]
-    return joined if all(len(point) >= 3 for point in joined) else track
+def _has_altitude(part: list[GeometryPoint]) -> bool:
+    return all(len(point) >= 3 for point in part)
+
+
+def _join_altitude_parts(parts: list[list[GeometryPoint]]) -> list[GeometryPoint]:
+    return parts[0] + [point for part in parts[1:] for point in part[1:]]
 
 
 def add_altitude(
@@ -327,8 +333,13 @@ def add_altitude(
     """Look up the elevations of a track that came without any, or return it as it is."""
     if len(track) < 2:
         return track
-    parts = _resolve_altitude(client, location, _altitude_parts(track), pyfrpc)
-    return _join_altitude_parts(track, parts)
+    parts = []
+    for part in _altitude_parts(track):
+        parts.append(_resolve_altitude_segment(client, location, part, pyfrpc))
+        # A profile with holes is worse than none, so the first failure decides.
+        if not _has_altitude(parts[-1]):
+            return track
+    return _join_altitude_parts(parts)
 
 
 async def async_add_altitude(
@@ -337,8 +348,12 @@ async def async_add_altitude(
     """Async equivalent of :func:`add_altitude`."""
     if len(track) < 2:
         return track
-    parts = await _async_resolve_altitude(client, location, _altitude_parts(track), pyfrpc)
-    return _join_altitude_parts(track, parts)
+    parts = []
+    for part in _altitude_parts(track):
+        parts.append(await _async_resolve_altitude_segment(client, location, part, pyfrpc))
+        if not _has_altitude(parts[-1]):
+            return track
+    return _join_altitude_parts(parts)
 
 
 def resolve_map_place(
