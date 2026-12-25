@@ -30,7 +30,7 @@ jobs:
           version: "0.10.12"
 
       - name: Install package + dev dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Lint (ruff)
         run: uv run ruff check .

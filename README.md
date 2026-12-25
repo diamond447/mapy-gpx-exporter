@@ -138,6 +138,7 @@ with httpx.Client(timeout=30) as http:
 ```bash
 uv sync --extra dev
 uv run pytest
+uv run pytest -m live   # the same against the real Mapy.com, a few requests
 uv run ruff check .
 uv run mypy src
 uv run pre-commit install

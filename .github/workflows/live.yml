@@ -1,0 +1,24 @@
+name: Mapy.com still answers
+
+# Mapy.com can change its undocumented endpoints any day and no other test would notice.
+# GitHub e-mails the owner when a scheduled run fails.
+on:
+  schedule:
+    - cron: "37 11 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+        with:
+          version: "0.10.12"
+      - run: uv run --locked --extra dev pytest -m live

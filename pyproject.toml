@@ -46,6 +46,8 @@ mapy-gpx = "mapy_gpx_exporter.cli:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = ["live: asks the real Mapy.com"]
 
 [tool.coverage.run]
 source = ["src/mapy_gpx_exporter"]
