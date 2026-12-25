@@ -10,19 +10,21 @@ from .exceptions import (
     GpxExportError,
     LinkNotFoundError,
     MapyGpxError,
-    MissingOptionalDependencyError,
     ShortLinkResolutionError,
 )
+from .exporter import export_gpx
 from .models import RouteParams
+from .resolver import resolve_short_link
 
 __all__ = [
     "AsyncMapyGpxClient",
     "MapyGpxClient",
+    "export_gpx",
+    "resolve_short_link",
     "save_gpx",
     "GpxExportError",
     "LinkNotFoundError",
     "MapyGpxError",
-    "MissingOptionalDependencyError",
     "ShortLinkResolutionError",
     "RouteParams",
 ]

@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from ._retry import AsyncRetryClient, RetryClient
+from ._retry import RetryClient
 from ._version import VERSION
-from .exporter import (
-    async_export_gpx,
-    export_gpx,
-)
+from .exporter import export_gpx
 from .models import RouteParams
-from .resolver import (
-    async_resolve_short_link,
-    resolve_short_link,
-)
+from .resolver import resolve_short_link
 
 _DEFAULT_HEADERS = {
     "User-Agent": f"mapy-gpx-exporter/{VERSION} (+https://github.com/diamond447/mapy-gpx-exporter)",
@@ -44,24 +39,22 @@ class MapyGpxClient:
         return export_gpx(self._client, route, lang=lang)
 
     def fetch_gpx(self, short_url: str, lang: str = "en") -> bytes:
-        """Resolve a share link and download its GPX in one call.
-
-        Raises:
-            MissingOptionalDependencyError: If the link needs FRPC support and
-                pyfrpc is not installed.
-        """
+        """Resolve a share link and download its GPX in one call."""
         route = self.resolve(short_url, lang=lang)
         return self.export(route, lang=lang)
 
 
 class AsyncMapyGpxClient:
-    """Async client, useful for batch-exporting many links concurrently."""
+    """The same client for asyncio, with up to *max_concurrent* links at a time.
+
+    The work is done by threads, so there is only one implementation of it.
+    """
 
     def __init__(self, timeout: float = 10.0, max_concurrent: int = 5) -> None:
         if max_concurrent < 1:
             raise ValueError("max_concurrent must be at least 1")
-        self._client = AsyncRetryClient(headers=_DEFAULT_HEADERS, timeout=timeout)
-        self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._client = MapyGpxClient(timeout=timeout)
+        self._threads = ThreadPoolExecutor(max_concurrent, thread_name_prefix="mapy-gpx")
 
     async def __aenter__(self) -> AsyncMapyGpxClient:
         return self
@@ -70,18 +63,13 @@ class AsyncMapyGpxClient:
         await self.aclose()
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        self._threads.shutdown(wait=False, cancel_futures=True)
+        self._client.close()
 
     async def fetch_gpx(self, short_url: str, lang: str = "en") -> bytes:
-        """Resolve a share link and download its GPX in one call.
-
-        Raises:
-            MissingOptionalDependencyError: If the link is a saved route and
-                pyfrpc is not installed.
-        """
-        async with self._semaphore:
-            route = await async_resolve_short_link(self._client, short_url, lang=lang)
-            return await async_export_gpx(self._client, route, lang=lang)
+        """Resolve a share link and download its GPX in one call."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._threads, self._client.fetch_gpx, short_url, lang)
 
     async def fetch_many(self, short_urls: list[str]) -> list[tuple[str, bytes | Exception]]:
         """Fetch GPX for many links concurrently (bounded by max_concurrent).

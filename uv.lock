@@ -531,9 +531,6 @@ dev = [
     { name = "respx" },
     { name = "ruff" },
 ]
-frpc = [
-    { name = "pyfrpc" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -542,7 +539,6 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7" },
     { name = "pyfrpc", marker = "extra == 'dev'", specifier = ">=0.2.14" },
-    { name = "pyfrpc", marker = "extra == 'frpc'", specifier = ">=0.2.14" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
     { name = "respx", marker = "extra == 'dev'", specifier = ">=0.21" },

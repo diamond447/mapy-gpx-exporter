@@ -1,19 +1,14 @@
-import sys
-
 import httpx
-import pyfrpc  # type: ignore[import-untyped]
 import pytest
 import respx
 
 from mapy_gpx_exporter.exceptions import (
     LinkNotFoundError,
-    MissingOptionalDependencyError,
     ShortLinkResolutionError,
 )
 from mapy_gpx_exporter.exporter import build_export_params
 from mapy_gpx_exporter.models import RouteParams
 from mapy_gpx_exporter.resolver import (
-    async_resolve_short_link,
     parse_map_place_url,
     parse_route_from_location,
     resolve_short_link,
@@ -52,27 +47,6 @@ def test_parse_route_from_location_accepts_map_place_url() -> None:
 
 @pytest.mark.anyio
 @respx.mock
-async def test_async_resolve_map_place_url_is_local() -> None:
-    payload = bytes(
-        pyfrpc.encode(
-            pyfrpc.FrpcResponse(
-                [{"poi": {"title": "Actual place", "mark": {"lat": 49.774, "lon": 15.745}}}]
-            ),
-            version=0x0201,
-        )
-    )
-    respx.post("https://mapy.com/api/poiagg").mock(
-        return_value=httpx.Response(200, content=payload)
-    )
-
-    async with httpx.AsyncClient() as client:
-        route = await async_resolve_short_link(client, PLACE_URL)
-
-    assert route.resolution_method == "local_waypoint"
-    assert route.title == "Actual place"
-    assert route.geometry_points[0][:2] == (49.774, 15.745)
-
-
 def test_parse_map_place_url_rejects_non_mapy_origin() -> None:
     with pytest.raises(ShortLinkResolutionError, match="Only HTTPS Mapy"):
         parse_map_place_url("https://example.com/en/zakladni?source=base&id=2139764")
@@ -143,19 +117,6 @@ def test_parse_route_from_location_rejects_unrecognized_subdomain() -> None:
         parse_route_from_location("https://maps.mapy.com/en/turisticka?rc=abc")
 
 
-def test_map_place_reports_frpc_requirement(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "pyfrpc", None)
-
-    with httpx.Client() as client:
-        with pytest.raises(
-            MissingOptionalDependencyError,
-            match="Saved routes and map places require the optional FRPC dependency",
-        ):
-            resolve_short_link(client, PLACE_URL)
-
-    assert not respx.calls
-
-
 def test_parse_route_prefers_rc_over_source_base() -> None:
     route = parse_route_from_location(
         "https://mapy.com/en/turisticka?source=base&id=2139764&rc=abc"
@@ -204,10 +165,9 @@ def test_resolve_short_link_follows_single_redirect() -> None:
     assert route.rc == "9mR.HxU17l9mw.Hx8m7L"
 
 
-@pytest.mark.anyio
 @respx.mock
 @pytest.mark.parametrize("url", ["https://mapy.com/s/deleted", "https://mapy.cz/s/deleted"])
-async def test_unknown_link_is_reported_as_such(url: str) -> None:
+def test_unknown_link_is_reported_as_such(url: str) -> None:
     respx.get("https://mapy.cz/s/deleted").mock(
         return_value=httpx.Response(301, headers={"Location": "https://mapy.com/s/deleted"})
     )
@@ -216,9 +176,6 @@ async def test_unknown_link_is_reported_as_such(url: str) -> None:
     )
     with httpx.Client() as client, pytest.raises(LinkNotFoundError, match="no route behind"):
         resolve_short_link(client, url)
-    async with httpx.AsyncClient() as async_client:
-        with pytest.raises(LinkNotFoundError, match="no route behind"):
-            await async_resolve_short_link(async_client, url)
 
 
 @respx.mock
@@ -351,17 +308,6 @@ def test_resolve_short_link_reads_saved_route_state() -> None:
 
 @pytest.mark.anyio
 @respx.mock
-async def test_async_resolve_short_link_reads_saved_route_state() -> None:
-    respx.get(f"https://mapy.com/api/sm/long/{SID}").mock(
-        return_value=httpx.Response(200, json=SID_STATE)
-    )
-
-    async with httpx.AsyncClient() as client:
-        route = await async_resolve_short_link(client, SID_LOCATION)
-
-    assert route.rc == "9mR.HxU17l9mw.Hx8m7L"
-
-
 @respx.mock
 def test_saved_route_lookup_failure_is_a_resolution_error() -> None:
     respx.get(f"https://mapy.com/api/sm/long/{SID}").mock(return_value=httpx.Response(404))
@@ -441,6 +387,6 @@ def test_a_link_copied_with_diacritics_or_an_odd_id_is_asked_about(place_id: str
     # Browsers can copy the address decoded; it goes into the Referer header.
     request = respx.post("https://mapy.com/api/poiagg").respond(500)
     url = f" https://mapy.com/zakladni?source=base&id={place_id}&q=vůznice"
-    with httpx.Client() as client, pytest.raises(ShortLinkResolutionError, match="Failed to fetch"):
+    with httpx.Client() as client, pytest.raises(ShortLinkResolutionError, match="poiagg failed"):
         resolve_short_link(client, url)
     assert request.calls.last.request.headers["Referer"].endswith("&q=v%C5%AFznice")

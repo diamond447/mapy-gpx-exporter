@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -7,7 +6,7 @@ import httpx
 import pytest
 
 from mapy_gpx_exporter import _retry
-from mapy_gpx_exporter._retry import AsyncRetryClient, RetryClient
+from mapy_gpx_exporter._retry import RetryClient
 
 
 class Server(HTTPServer):
@@ -44,20 +43,12 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
     httpd.server_close()
 
 
-def post(server: Server, use_async: bool) -> int:
+def post(server: Server) -> int:
     url = f"http://127.0.0.1:{server.server_port}/"
-    if not use_async:
-        with RetryClient() as client:
-            return client.post(url, content=b"body").status_code
-
-    async def send() -> int:
-        async with AsyncRetryClient() as client:
-            return (await client.post(url, content=b"body")).status_code
-
-    return asyncio.run(send())
+    with RetryClient() as client:
+        return client.post(url, content=b"body").status_code
 
 
-@pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.parametrize(
     ("answers", "status"),
     [
@@ -68,19 +59,16 @@ def post(server: Server, use_async: bool) -> int:
         ([500], 500),
     ],
 )
-def test_retries_only_what_can_pass(
-    server: Server, use_async: bool, answers: list[int], status: int
-) -> None:
+def test_retries_only_what_can_pass(server: Server, answers: list[int], status: int) -> None:
     server.answers = list(answers)
-    assert post(server, use_async) == status
+    assert post(server) == status
     assert server.seen == [b"body"] * len(answers)
 
 
-@pytest.mark.parametrize("use_async", [False, True])
-def test_gives_up_on_a_dead_connection(server: Server, use_async: bool) -> None:
+def test_gives_up_on_a_dead_connection(server: Server) -> None:
     server.answers = [0, 0, 0]
     with pytest.raises(httpx.TransportError):
-        post(server, use_async)
+        post(server)
     assert len(server.seen) == 3
 
 

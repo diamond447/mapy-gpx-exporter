@@ -5,7 +5,6 @@ Every request this package sends only reads, so sending one twice is safe.
 
 from __future__ import annotations
 
-import asyncio
 import random
 import time
 from typing import Any
@@ -43,19 +42,3 @@ class RetryClient(httpx.Client):
                 response.close()
             time.sleep(_delay(attempt, response))
         return super().send(request, **options)
-
-
-class AsyncRetryClient(httpx.AsyncClient):
-    async def send(self, request: httpx.Request, **options: Any) -> httpx.Response:
-        for attempt in range(1, ATTEMPTS):
-            response = None
-            try:
-                response = await super().send(request, **options)
-            except httpx.TransportError:
-                pass
-            else:
-                if response.status_code not in _BUSY:
-                    return response
-                await response.aclose()
-            await asyncio.sleep(_delay(attempt, response))
-        return await super().send(request, **options)

@@ -1,92 +1,21 @@
 """Resolve shortened mapy.com/s/{id} links that contain 'dim' (saved routes) using FRPC."""
 
+import re
 import typing
-import uuid
 from dataclasses import replace
 
 import httpx
 
+from . import _frpc
 from .decoder import decode_mapy_geometry, interpolate_elevation
-from .exceptions import MissingOptionalDependencyError, ShortLinkResolutionError
+from .exceptions import ShortLinkResolutionError
 from .models import GeometryPoint, RouteParams
-from .place_resolver import add_altitude, async_add_altitude
+from .place_resolver import add_altitude
+
+_SAVED_URL = "https://mapy.com/api/mapybox-ng/"
 
 
-def _require_pyfrpc() -> typing.Any:
-    """Import the optional FRPC dependency or raise a domain error."""
-    try:
-        import pyfrpc  # type: ignore[import-untyped]
-    except ImportError as exc:
-        raise MissingOptionalDependencyError from exc
-    return pyfrpc
-
-
-def _prepare_dim_request(location: str, dim_id: str) -> tuple[str, dict[str, str], bytes]:
-    if len(dim_id) != 24:
-        raise ShortLinkResolutionError(f"dim_id must be exactly 24 characters, got {len(dim_id)}")
-    # The FRPC payload below hard-codes a 24-byte string length, so non-ASCII
-    # (multi-byte) or non-alphanumeric ids would corrupt the binary request.
-    if not (dim_id.isascii() and dim_id.isalnum()):
-        raise ShortLinkResolutionError("dim_id must contain only ASCII letters and digits")
-
-    url = "https://mapy.com/api/mapybox-ng/"
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept": "application/x-frpc",
-        "Content-Type": "application/x-frpc",
-        "X-Correlation-Id": str(uuid.uuid4()),
-        "Referer": location,
-        # Some endpoints require an Origin, usually it's derived from Referer but let's be explicit
-        "Origin": "https://mapy.com",
-    }
-
-    # FRPC binary payload structure (FastRPC v2.1 encoding):
-    #   \xca\x11     — FRPC magic number
-    #   \x02\x01     — protocol version 2.1
-    #   h            — method call marker
-    #   \x0b         — method name length (11 bytes)
-    #   like.detail  — method name (ASCII)
-    #   \x20         — string type marker
-    #   \x18         — string length (24 bytes = length of dim_id)
-    #   <dim_id>     — 24-byte document ID (UTF-8)
-    #   P\x01\x04langX\x01\x20\x02en — struct { lang: "en" }
-    payload = (
-        b"\xca\x11\x02\x01h\x0blike.detail \x18"
-        + dim_id.encode("utf-8")
-        + b"P\x01\x04langX\x01 \x02en"
-    )
-
-    return url, headers, payload
-
-
-def _parse_dim_response(content: bytes, dim_id: str, pyfrpc: typing.Any) -> RouteParams:
-    try:
-        response_obj = pyfrpc.decode(content)
-        data = getattr(response_obj, "result", response_obj)
-
-        def _decode(obj: typing.Any) -> typing.Any:
-            if isinstance(obj, bytes):
-                return obj.decode("utf-8", errors="replace")
-            elif isinstance(obj, dict):
-                return {
-                    k.decode("utf-8") if isinstance(k, bytes) else k: _decode(v)
-                    for k, v in obj.items()
-                }
-            elif isinstance(obj, list | tuple):
-                return [_decode(x) for x in obj]
-            return obj
-
-        decoded_data = _decode(data)
-
-        if isinstance(decoded_data, list) and len(decoded_data) > 0:
-            data = decoded_data[0]
-        else:
-            data = decoded_data
-    except Exception as exc:  # noqa: BLE001 - FRPC payload is untyped/undocumented;
-        # any parsing failure (KeyError, TypeError, IndexError, ...) should surface
-        # as a domain error, not leak internal exception types to callers.
-        raise ShortLinkResolutionError(f"Failed to decode Mapy.cz FRPC response: {exc}") from exc
-
+def _parse_dim_response(data: typing.Any, dim_id: str) -> RouteParams:
     try:
 
         def find_all_keys(obj: typing.Any, key: str) -> list[typing.Any]:
@@ -208,7 +137,7 @@ def resolve_dim_link(client: httpx.Client, location: str, dim_id: str) -> RouteP
     """Resolve a mapy.com 'dim' link (saved document) into RouteParams.
 
     Mapy.com saved routes store their geometry on the server and use FastRPC
-    to hydrate them in the browser. We use pyfrpc to simulate this request.
+    to hydrate them in the browser. This sends the same request.
 
     Args:
         client: An httpx.Client for pooling.
@@ -216,47 +145,13 @@ def resolve_dim_link(client: httpx.Client, location: str, dim_id: str) -> RouteP
         dim_id: The document ID (e.g. 69039f733c8bfe32fe7ecc52).
 
     Raises:
-        MissingOptionalDependencyError: If pyfrpc is not installed.
         ShortLinkResolutionError: If the FRPC request fails or geometry is missing.
     """
-    pyfrpc = _require_pyfrpc()
-    url, headers, payload = _prepare_dim_request(location, dim_id)
-
-    try:
-        response = client.post(url, headers=headers, content=payload)
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise ShortLinkResolutionError(f"Failed to fetch mapybox-ng FRPC: {exc}") from exc
-
-    route = _parse_dim_response(response.content, dim_id, pyfrpc)
-    track = route.geometry_points or []
-    if any(len(point) >= 3 for point in track):
+    if not re.fullmatch("[0-9A-Za-z]{24}", dim_id):
+        raise ShortLinkResolutionError("dim_id must be 24 ASCII letters and digits")
+    data = _frpc.call(client, _SAVED_URL, location, "like.detail", dim_id, {"lang": ["en"]})
+    route = _parse_dim_response(data, dim_id)
+    if any(len(point) >= 3 for point in route.geometry_points):
         return route
     # Recorded and imported tracks are saved without a profile.
-    return replace(route, geometry_points=add_altitude(client, location, track, pyfrpc))
-
-
-async def async_resolve_dim_link(
-    client: httpx.AsyncClient, location: str, dim_id: str
-) -> RouteParams:
-    """Resolve a mapy.com 'dim' link asynchronously.
-
-    Raises:
-        MissingOptionalDependencyError: If pyfrpc is not installed.
-        ShortLinkResolutionError: If the FRPC request fails or geometry is missing.
-    """
-    pyfrpc = _require_pyfrpc()
-    url, headers, payload = _prepare_dim_request(location, dim_id)
-
-    try:
-        response = await client.post(url, headers=headers, content=payload)
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise ShortLinkResolutionError(f"Failed to fetch mapybox-ng FRPC: {exc}") from exc
-
-    route = _parse_dim_response(response.content, dim_id, pyfrpc)
-    track = route.geometry_points or []
-    if any(len(point) >= 3 for point in track):
-        return route
-    # Recorded and imported tracks are saved without a profile.
-    return replace(route, geometry_points=await async_add_altitude(client, location, track, pyfrpc))
+    return replace(route, geometry_points=add_altitude(client, location, route.geometry_points))

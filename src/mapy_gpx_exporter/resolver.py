@@ -15,8 +15,9 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 import httpx
 
 from .exceptions import LinkNotFoundError, ShortLinkResolutionError
+from .frpc_resolver import resolve_dim_link
 from .models import RouteParams
-from .place_resolver import async_resolve_map_place, resolve_map_place
+from .place_resolver import resolve_map_place
 
 _REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 _MAPY_BASE_HOSTS = {"mapy.com", "mapy.cz"}
@@ -125,17 +126,6 @@ def _expand_sid(client: httpx.Client, location: str) -> str:
     return _sid_location(location, response)
 
 
-async def _async_expand_sid(client: httpx.AsyncClient, location: str) -> str:
-    url = _sid_request(location)
-    if url is None:
-        return location
-    try:
-        response = await client.get(url, headers={"Accept": "application/json"})
-    except httpx.HTTPError as exc:
-        raise ShortLinkResolutionError(f"Request to {url} failed: {exc}") from exc
-    return _sid_location(location, response)
-
-
 def parse_map_place_url(location: str) -> RouteParams:
     """Parse a Mapy.com place URL into a locally-exported GPX waypoint.
 
@@ -233,8 +223,7 @@ def _parse_planner_options(pairs: list[tuple[str, str]]) -> list[tuple[str, str]
 def parse_route_from_location(location: str) -> RouteParams:
     """Parse a Mapy.com planner URL (the redirect target) into RouteParams.
 
-    Pure function, no I/O — used by both the sync and async resolvers so
-    the parsing logic (and its tests) only exist once.
+    Pure function, no I/O.
     """
     _validate_mapy_url(location)
     parsed = urlparse(location)
@@ -282,8 +271,6 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
         :func:`mapy_gpx_exporter.exporter.export_gpx`.
 
     Raises:
-        MissingOptionalDependencyError: If the link needs FRPC support and
-            pyfrpc is not installed.
         ShortLinkResolutionError: If the link doesn't redirect as expected,
             or the redirect target is missing required route parameters.
     """
@@ -295,8 +282,6 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
         short_url = _expand_sid(client, short_url)
         params = parse_route_from_location(short_url)
         if params.dim_id:
-            from .frpc_resolver import resolve_dim_link
-
             return resolve_dim_link(client, short_url, dim_id=params.dim_id)
         if params.place_id:
             return resolve_map_place(client, short_url, params.place_id, lang=lang)
@@ -341,81 +326,8 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
     params = parse_route_from_location(location)
 
     if params.dim_id:
-        from .frpc_resolver import resolve_dim_link
-
         return resolve_dim_link(client, location, dim_id=params.dim_id)
     if params.place_id:
         return resolve_map_place(client, location, params.place_id, lang=lang)
-
-    return params
-
-
-async def async_resolve_short_link(
-    client: httpx.AsyncClient, short_url: str, lang: str = "en"
-) -> RouteParams:
-    """Async equivalent of resolve_short_link.
-
-    Raises:
-        MissingOptionalDependencyError: If the link needs FRPC support and
-            pyfrpc is not installed.
-        ShortLinkResolutionError: If the link doesn't redirect as expected,
-            or the redirect target is missing required route parameters.
-    """
-    short_url = _validate_mapy_url(short_url)
-
-    if _is_route_target(short_url):
-        short_url = await _async_expand_sid(client, short_url)
-        params = parse_route_from_location(short_url)
-        if params.dim_id:
-            from .frpc_resolver import async_resolve_dim_link
-
-            return await async_resolve_dim_link(client, short_url, dim_id=params.dim_id)
-        if params.place_id:
-            return await async_resolve_map_place(client, short_url, params.place_id, lang=lang)
-        return params
-
-    try:
-        response = await client.get(short_url, follow_redirects=False)
-    except httpx.HTTPError as exc:
-        raise ShortLinkResolutionError(f"Request to {short_url} failed: {exc}") from exc
-
-    if response.status_code not in _REDIRECT_STATUS_CODES:
-        raise ShortLinkResolutionError(
-            f"Expected a redirect from {short_url}, got HTTP {response.status_code}"
-        )
-
-    location = _redirect_target(short_url, response)
-
-    redirects = 0
-    while location and not _is_route_target(location) and redirects < 5:
-        try:
-            response = await client.get(location, follow_redirects=False)
-        except httpx.HTTPError as exc:
-            raise ShortLinkResolutionError(f"Request to {location} failed: {exc}") from exc
-
-        if response.status_code not in _REDIRECT_STATUS_CODES:
-            raise ShortLinkResolutionError(
-                f"{short_url} leads to a map without a route"
-                if response.status_code == 200
-                else f"Request to {location} failed with HTTP {response.status_code}"
-            )
-
-        location = _redirect_target(short_url, response)
-        redirects += 1
-
-    if not location:
-        raise ShortLinkResolutionError(
-            f"Redirect from {short_url} had no Location header with route parameters."
-        )
-
-    location = await _async_expand_sid(client, location)
-    params = parse_route_from_location(location)
-
-    if params.dim_id:
-        from .frpc_resolver import async_resolve_dim_link
-
-        return await async_resolve_dim_link(client, location, dim_id=params.dim_id)
-    if params.place_id:
-        return await async_resolve_map_place(client, location, params.place_id, lang=lang)
 
     return params

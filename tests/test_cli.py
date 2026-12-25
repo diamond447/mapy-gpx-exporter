@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from pathlib import Path
 
 import pytest
@@ -318,45 +317,6 @@ def test_batch_rejects_non_positive_concurrency(tmp_path: Path, concurrency: str
     assert result.exit_code == 1
     assert "--concurrency must be at least 1" in result.stdout
     assert not out_dir.exists()
-
-
-def test_export_dim_url_reports_missing_pyfrpc_without_traceback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(sys.modules, "pyfrpc", None)
-
-    result = runner.invoke(
-        cli.app,
-        [
-            "export",
-            "https://mapy.com/en/turisticka?planovani-trasy&dim=123456789012345678901234",
-        ],
-    )
-
-    assert result.exit_code == 1
-    assert "Saved routes and map places require the optional FRPC dependency" in result.stdout
-    assert 'uv pip install "mapy-gpx-exporter[frpc]"' in result.stdout
-    assert 'pip install "mapy-gpx-exporter[frpc]"' in result.stdout
-    assert "Traceback" not in result.stdout
-
-
-def test_batch_dim_url_reports_missing_pyfrpc_without_traceback(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(sys.modules, "pyfrpc", None)
-    links_file = tmp_path / "links.txt"
-    links_file.write_text(
-        "https://mapy.com/en/turisticka?planovani-trasy&dim=123456789012345678901234\n"
-    )
-
-    result = runner.invoke(cli.app, ["batch", str(links_file), "--out-dir", str(tmp_path / "out")])
-
-    assert result.exit_code == 1
-    assert 'uv pip install "mapy-gpx-exporter[frpc]"' in result.stdout
-    assert 'pip install "mapy-gpx-exporter[frpc]"' in result.stdout
-    assert "0 succeeded, 1 failed out of 1" in result.stdout
-    assert "Traceback" not in result.stdout
 
 
 def test_batch_failure_output_does_not_interpret_markup_in_links(

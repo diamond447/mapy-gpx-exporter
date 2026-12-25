@@ -39,9 +39,7 @@ def build_export_params(
 ) -> list[tuple[str, str | int | float | bool | None]]:
     """Build the query-string parameters for ``tplannerexport``.
 
-    Shared by both the synchronous :func:`export_gpx` and
-    :class:`~mapy_gpx_exporter.client.AsyncMapyGpxClient` so the
-    parameter list is always consistent.
+    Used by :func:`export_gpx`.
     """
     return [
         ("export", "gpx"),
@@ -152,25 +150,6 @@ def export_gpx(client: httpx.Client, route: RouteParams, lang: str = "en") -> by
 
     try:
         response = client.get(_EXPORT_URL, params=params, headers=_REQUIRED_HEADERS)
-    except httpx.HTTPError as exc:
-        raise GpxExportError(f"Request to {_EXPORT_URL} failed: {exc}") from exc
-
-    _validate_response(response)
-
-    return response.content
-
-
-async def async_export_gpx(
-    client: httpx.AsyncClient, route: RouteParams, lang: str = "en"
-) -> bytes:
-    """Async equivalent of export_gpx — same validation logic, async client."""
-    if route.resolution_method in {"local_decode", "local_waypoint"}:
-        return build_local_gpx(route)
-
-    params = build_export_params(route, lang=lang)
-
-    try:
-        response = await client.get(_EXPORT_URL, params=params, headers=_REQUIRED_HEADERS)
     except httpx.HTTPError as exc:
         raise GpxExportError(f"Request to {_EXPORT_URL} failed: {exc}") from exc
 

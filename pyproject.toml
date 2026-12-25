@@ -29,9 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-frpc = [
-    "pyfrpc>=0.2.14",
-]
+frpc = []  # needed up to 0.2.4, kept so that "mapy-gpx-exporter[frpc]" still installs
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
@@ -39,7 +37,7 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
     "pre-commit>=3.7",
-    "pyfrpc>=0.2.14",
+    "pyfrpc>=0.2.14",  # the tests compare _frpc.py with it; wheels only for Linux x86-64
     "anyio>=4.0",  # pytest-anyio plugin used by @pytest.mark.anyio in test_client.py
 ]
 

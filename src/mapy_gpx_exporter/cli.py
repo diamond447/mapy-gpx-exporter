@@ -96,8 +96,6 @@ def export(
         with MapyGpxClient() as client:
             content = client.fetch_gpx(url)
     except MapyGpxError as exc:
-        # Error messages can contain bracketed package extras (e.g. [frpc]);
-        # disable Rich markup so installation instructions are printed verbatim.
         console.print(f"Error: {exc}", markup=False)
         raise typer.Exit(code=1) from exc
 
@@ -173,8 +171,6 @@ def batch(
                 except OSError as exc:
                     problem = f"could not write {path}: {exc}"
             if problem:
-                # Escape exception text so package extras such as [frpc] remain
-                # visible while the failure label retains its styling.
                 progress.console.print(f"[red]FAILED[/red] {escape(url)}: {escape(problem)}")
                 failures += 1
             progress.advance(task)
