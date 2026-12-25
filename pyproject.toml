@@ -36,7 +36,6 @@ dev = [
     "respx>=0.21",
     "ruff>=0.5",
     "mypy>=1.10",
-    "pre-commit>=3.7",
     "pyfrpc>=0.2.14",  # the tests compare _frpc.py with it; wheels only for Linux x86-64
     "anyio>=4.0",  # pytest-anyio plugin used by @pytest.mark.anyio in test_client.py
 ]
