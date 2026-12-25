@@ -54,6 +54,9 @@ mapy-gpx export 'https://mapy.com/en/zakladni?source=base&id=2139764&x=15.634036
 mapy-gpx batch links.txt --out-dir ./gpx --concurrency 5
 ```
 
+`-` stands for the standard input or output: `mapy-gpx export mapy.com/s/mukekodezu -o - | gzip > route.gpx.gz`.
+Messages go to the standard error. A planned route has no name, so the track gets the name of its file.
+
 Example output:
 
 ```console

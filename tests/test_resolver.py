@@ -390,3 +390,13 @@ def test_a_link_copied_with_diacritics_or_an_odd_id_is_asked_about(place_id: str
     with httpx.Client() as client, pytest.raises(ShortLinkResolutionError, match="poiagg failed"):
         resolve_short_link(client, url)
     assert request.calls.last.request.headers["Referer"].endswith("&q=v%C5%AFznice")
+
+
+@respx.mock
+@pytest.mark.parametrize("url", ["mapy.com/s/old", "http://mapy.com/s/old", " www.mapy.com/s/old"])
+def test_a_link_without_https_is_asked_about_with_it(url: str) -> None:
+    respx.get(url__regex=r"https://(www\.)?mapy\.com/s/old").respond(
+        301, headers={"Location": "https://mapy.com/en/turisticka?rc=9hChxxXvtO"}
+    )
+    with httpx.Client() as client:
+        assert resolve_short_link(client, url).rc == "9hChxxXvtO"

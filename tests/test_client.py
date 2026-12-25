@@ -417,3 +417,13 @@ async def test_async_fetch_many_mixed_links() -> None:
     url_bad, result_bad = results[2]
     assert url_bad == "https://mapy.com/s/badlink"
     assert isinstance(result_bad, Exception)
+
+
+@respx.mock
+def test_fetch_gpx_names_a_route_that_has_no_name() -> None:
+    export = respx.get("https://mapy.com/api/tplannerexport").respond(
+        content=_MOCK_GPX, headers={"content-type": "application/xml"}
+    )
+    with MapyGpxClient() as client:
+        client.fetch_gpx(_REDIRECT_LOCATION, name="mukekodezu")
+    assert export.calls.last.request.url.params["name"] == "mukekodezu"

@@ -40,7 +40,7 @@ class StubMapyGpxClient:
     def __exit__(self, *exc_info: object) -> None:
         pass
 
-    def fetch_gpx(self, url: str) -> bytes:
+    def fetch_gpx(self, url: str, name: str = "") -> bytes:
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
@@ -59,7 +59,7 @@ class StubAsyncMapyGpxClient:
     async def __aexit__(self, *exc_info: object) -> None:
         pass
 
-    async def fetch_gpx(self, url: str) -> bytes:
+    async def fetch_gpx(self, url: str, name: str = "") -> bytes:
         result = dict(self.results)[url]
         if isinstance(result, BaseException):
             raise result
@@ -78,7 +78,7 @@ def test_export_writes_gpx_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
     assert result.exit_code == 0
     assert output.read_bytes() == gpx
-    assert f"Saved {output}" in result.stdout
+    assert f"Saved {output}" in result.output
 
 
 def test_export_reports_failure_and_exits_nonzero(
@@ -97,7 +97,7 @@ def test_export_reports_failure_and_exits_nonzero(
     )
 
     assert result.exit_code == 1
-    assert "Error: route export failed" in result.stdout
+    assert "Error: route export failed" in result.output
     assert not output.exists()
 
 
@@ -108,7 +108,7 @@ def test_batch_reports_empty_input_file(tmp_path: Path) -> None:
     result = runner.invoke(cli.app, ["batch", str(links_file)])
 
     assert result.exit_code == 1
-    assert "No links found in file." in result.stdout
+    assert "No links found in file." in result.output
 
 
 def test_batch_writes_all_successful_exports(
@@ -133,7 +133,7 @@ def test_batch_writes_all_successful_exports(
     assert result.exit_code == 0
     assert (out_dir / "first.gpx").read_bytes() == b"first gpx"
     assert (out_dir / "second.gpx").read_bytes() == b"second gpx"
-    assert "2 succeeded, 0 failed out of 2." in result.stdout
+    assert "2 succeeded, 0 failed out of 2." in result.output
 
 
 def test_batch_writes_successes_and_reports_partial_failure(
@@ -155,9 +155,9 @@ def test_batch_writes_successes_and_reports_partial_failure(
     assert result.exit_code == 1
     assert (out_dir / "good.gpx").read_bytes() == b"good gpx"
     assert not (out_dir / "bad.gpx").exists()
-    assert "FAILED" in result.stdout
-    assert "bad route" in result.stdout
-    assert "1 succeeded, 1 failed out of 2." in result.stdout
+    assert "FAILED" in result.output
+    assert "bad route" in result.output
+    assert "1 succeeded, 1 failed out of 2." in result.output
 
 
 def test_batch_ignores_indented_comments_and_uses_deterministic_collisions(
@@ -183,7 +183,7 @@ def test_batch_ignores_indented_comments_and_uses_deterministic_collisions(
     assert (out_dir / "route.gpx").read_bytes() == b"pre-existing"
     assert (out_dir / "route-2.gpx").read_bytes() == b"first"
     assert (out_dir / "route-3.gpx").read_bytes() == b"second"
-    assert "2 succeeded, 0 failed out of 2." in result.stdout
+    assert "2 succeeded, 0 failed out of 2." in result.output
 
 
 def test_interrupted_batch_keeps_its_files_and_can_be_finished(
@@ -203,7 +203,7 @@ def test_interrupted_batch_keeps_its_files_and_can_be_finished(
     class Client(StubAsyncMapyGpxClient):
         interrupted = True
 
-        async def fetch_gpx(self, url: str) -> bytes:
+        async def fetch_gpx(self, url: str, name: str = "") -> bytes:
             asked.append(url)
             if url == urls[1] and Client.interrupted:
                 await asyncio.sleep(0.05)
@@ -224,7 +224,7 @@ def test_interrupted_batch_keeps_its_files_and_can_be_finished(
     assert asked == [urls[1]]
     assert (out_dir / "turisticka.gpx").read_text() == urls[1]
     assert (out_dir / "turisticka-2.gpx").read_text() == urls[2]
-    assert "2 already there, skipped." in result.stdout
+    assert "2 already there, skipped." in result.output
 
 
 def test_batch_reports_input_read_error_without_traceback(
@@ -232,19 +232,19 @@ def test_batch_reports_input_read_error_without_traceback(
 ) -> None:
     links_file = tmp_path / "links.txt"
 
-    def fail_read_text(self: Path, *args: object, **kwargs: object) -> str:
+    def fail_read_bytes(self: Path) -> bytes:
         if self == links_file:
             raise OSError("permission denied")
-        return Path.read_text(self, *args, **kwargs)
+        return Path.read_bytes(self)
 
-    monkeypatch.setattr(Path, "read_text", fail_read_text)
+    monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
     result = runner.invoke(cli.app, ["batch", str(links_file)])
 
     assert result.exit_code == 1
-    assert "Error: could not read input file" in result.stdout
-    assert str(links_file) in result.stdout
-    assert "permission denied" in result.stdout
-    assert "Traceback" not in result.stdout
+    assert "Error: could not read input file" in result.output
+    assert str(links_file) in result.output
+    assert "permission denied" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_batch_reports_output_directory_error_without_traceback(
@@ -264,11 +264,11 @@ def test_batch_reports_output_directory_error_without_traceback(
     result = runner.invoke(cli.app, ["batch", str(links_file), "--out-dir", str(out_dir)])
 
     assert result.exit_code == 1
-    assert "Error: could not create output directory" in result.stdout
-    assert str(out_dir) in result.stdout
-    assert "read-only" in result.stdout
-    assert "filesystem" in result.stdout
-    assert "Traceback" not in result.stdout
+    assert "Error: could not create output directory" in result.output
+    assert str(out_dir) in result.output
+    assert "read-only" in result.output
+    assert "filesystem" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_batch_continues_after_file_write_error(
@@ -298,9 +298,9 @@ def test_batch_continues_after_file_write_error(
     assert result.exit_code == 1
     assert not (out_dir / "fails.gpx").exists()
     assert (out_dir / "succeeds.gpx").read_bytes() == b"saved"
-    assert "could not write" in result.stdout
-    assert "1 succeeded, 1 failed out of 2." in result.stdout
-    assert "Traceback" not in result.stdout
+    assert "could not write" in result.output
+    assert "1 succeeded, 1 failed out of 2." in result.output
+    assert "Traceback" not in result.output
 
 
 @pytest.mark.parametrize("concurrency", ["0", "-1"])
@@ -315,7 +315,7 @@ def test_batch_rejects_non_positive_concurrency(tmp_path: Path, concurrency: str
     )
 
     assert result.exit_code == 1
-    assert "--concurrency must be at least 1" in result.stdout
+    assert "--concurrency must be at least 1" in result.output
     assert not out_dir.exists()
 
 
@@ -337,6 +337,30 @@ def test_batch_failure_output_does_not_interpret_markup_in_links(
 
     assert result.exit_code == 1
     assert result.exception is None or isinstance(result.exception, SystemExit)
-    assert "[/bold]" in result.stdout
+    assert "[/bold]" in result.output
     assert (out_dir / "good.gpx").read_bytes() == b"saved"
-    assert "1 succeeded, 1 failed out of 2." in result.stdout
+    assert "1 succeeded, 1 failed out of 2." in result.output
+
+
+def test_export_to_stdout_writes_only_the_gpx(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "MapyGpxClient", lambda: StubMapyGpxClient(b"<gpx>\n</gpx>"))
+
+    result = runner.invoke(cli.app, ["export", "https://mapy.com/s/route", "-o", "-"])
+
+    assert result.exit_code == 0
+    assert result.stdout_bytes == b"<gpx>\n</gpx>"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1250"])
+def test_batch_reads_lists_from_windows_and_stdin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    url = "https://mapy.com/s/one"
+    client = StubAsyncMapyGpxClient([(url, b"<gpx/>")], 5)
+    monkeypatch.setattr(cli, "AsyncMapyGpxClient", lambda max_concurrent: client)
+    content = f"{url}\r\n# Vůznice\r\n".encode(encoding)
+
+    result = runner.invoke(cli.app, ["batch", "-", "-o", str(tmp_path)], input=content)
+
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "one.gpx").read_bytes() == b"<gpx/>"

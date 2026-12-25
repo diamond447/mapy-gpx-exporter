@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
 from ._retry import RetryClient
@@ -38,9 +39,15 @@ class MapyGpxClient:
     def export(self, route: RouteParams, lang: str = "en") -> bytes:
         return export_gpx(self._client, route, lang=lang)
 
-    def fetch_gpx(self, short_url: str, lang: str = "en") -> bytes:
-        """Resolve a share link and download its GPX in one call."""
+    def fetch_gpx(self, short_url: str, lang: str = "en", name: str = "") -> bytes:
+        """Resolve a share link and download its GPX in one call.
+
+        *name* is what the track is called when it has no name of its own: a planned
+        route has none and Mapy.com calls every one of them "export".
+        """
         route = self.resolve(short_url, lang=lang)
+        if name and not route.title:
+            route = replace(route, title=name)
         return self.export(route, lang=lang)
 
 
@@ -66,10 +73,12 @@ class AsyncMapyGpxClient:
         self._threads.shutdown(wait=False, cancel_futures=True)
         self._client.close()
 
-    async def fetch_gpx(self, short_url: str, lang: str = "en") -> bytes:
+    async def fetch_gpx(self, short_url: str, lang: str = "en", name: str = "") -> bytes:
         """Resolve a share link and download its GPX in one call."""
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._threads, self._client.fetch_gpx, short_url, lang)
+        return await loop.run_in_executor(
+            self._threads, self._client.fetch_gpx, short_url, lang, name
+        )
 
     async def fetch_many(self, short_urls: list[str]) -> list[tuple[str, bytes | Exception]]:
         """Fetch GPX for many links concurrently (bounded by max_concurrent).

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -16,7 +17,8 @@ from .client import AsyncMapyGpxClient, MapyGpxClient
 from .exceptions import MapyGpxError
 
 app = typer.Typer(help="Export GPX files from mapy.com route planner links.")
-console = Console()
+# Messages go to stderr, so that `-o -` can write the GPX to stdout.
+console = Console(stderr=True, soft_wrap=True)
 
 
 def _slug_from_url(url: str) -> str:
@@ -85,20 +87,34 @@ def _write_exclusive(path: Path, content: bytes) -> None:
         raise
 
 
+def _read_links(path: Path) -> list[str]:
+    data = sys.stdin.buffer.read() if str(path) == "-" else path.read_bytes()
+    # Windows: PowerShell's `>` writes UTF-16, Notepad can put a mark before UTF-8.
+    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    lines = (line.strip() for line in data.decode(encoding, errors="replace").splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
 @app.command()
 def export(
     url: str = typer.Argument(..., help="A Mapy.com route or source=base place link."),
-    out: Path = typer.Option(None, "--out", "-o", help="Output .gpx file path."),
+    out: Path = typer.Option(
+        None, "--out", "-o", help="Output .gpx file path, or - for the standard output."
+    ),
 ) -> None:
     """Export a single route to a GPX file."""
     out = out or Path(_slug_from_url(url))
+    name = Path(_slug_from_url(url)).stem if str(out) == "-" else out.stem
     try:
         with MapyGpxClient() as client:
-            content = client.fetch_gpx(url)
+            content = client.fetch_gpx(url, name=name)
     except MapyGpxError as exc:
         console.print(f"Error: {exc}", markup=False)
         raise typer.Exit(code=1) from exc
 
+    if str(out) == "-":
+        sys.stdout.buffer.write(content)
+        return
     try:
         out.write_bytes(content)
     except OSError as exc:
@@ -109,7 +125,9 @@ def export(
 
 @app.command()
 def batch(
-    links_file: Path = typer.Argument(..., help="Text file with one share link per line."),
+    links_file: Path = typer.Argument(
+        ..., help="Text file with one share link per line, or - for the standard input."
+    ),
     out_dir: Path = typer.Option(Path("./gpx"), "--out-dir", "-o"),
     concurrency: int = typer.Option(5, "--concurrency", "-c"),
     skip_existing: bool = typer.Option(
@@ -124,14 +142,11 @@ def batch(
         raise typer.Exit(code=1)
 
     try:
-        input_lines = links_file.read_text().splitlines()
+        urls = _read_links(links_file)
     except OSError as exc:
         console.print(f"Error: could not read input file {links_file}: {exc}", markup=False)
         raise typer.Exit(code=1) from exc
 
-    urls = [
-        line.strip() for line in input_lines if line.strip() and not line.strip().startswith("#")
-    ]
     if not urls:
         console.print("[yellow]No links found in file.[/yellow]")
         raise typer.Exit(code=1)
@@ -161,7 +176,7 @@ def batch(
             nonlocal failures
             problem = ""
             try:
-                content = await client.fetch_gpx(url)
+                content = await client.fetch_gpx(url, name=path.stem)
             except Exception as exc:  # noqa: BLE001 - one bad link must not end the batch
                 problem = str(exc) or type(exc).__name__
             else:

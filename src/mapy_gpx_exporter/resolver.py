@@ -274,7 +274,9 @@ def resolve_short_link(client: httpx.Client, short_url: str, lang: str = "en") -
         ShortLinkResolutionError: If the link doesn't redirect as expected,
             or the redirect target is missing required route parameters.
     """
-    short_url = _validate_mapy_url(short_url)
+    # Old posts link to http://mapy.cz, and browsers show the address without a scheme.
+    address = re.sub(r"(?i)^\s*(http://)?(?=(\w+\.)?mapy\.(com|cz)/)", "https://", short_url)
+    short_url = _validate_mapy_url(address)
 
     # If the user pasted a long link directly, it might already contain the parameters.
     # Long links return 200 OK because they are the actual SPA HTML page.
