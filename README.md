@@ -22,7 +22,7 @@ and wraps them in a clean, typed, tested client.
 2. **Anonymous Routes**: `GET https://mapy.com/s/{id}` — Mapy.com replies with a plain **HTTP
    301** redirect; the full route state (waypoint geometry, routing
    profile) is embedded in the `Location` header's query string. We decode the proprietary `rc` parameter string and re-encode it as absolute chunks to `GET https://mapy.com/api/tplannerexport`, which returns the GPX file.
-3. **Saved Routes (dim links)**: If the link is a saved route, the geometry is stored server-side. We use `pyfrpc` to simulate Mapy.cz's FastRPC routing API (`https://mapy.com/api/mapybox-ng/`), locally decode the proprietary 5-bit delta-encoded geometry, interpolate elevations, and manually construct the GPX file locally.
+3. **Saved Routes (dim links)**: If the link is a saved route, the geometry is stored server-side. We call Mapy.com's FastRPC API the way its web app does (`https://mapy.com/api/mapybox-ng/`, a small codec is in `_frpc.py`), locally decode the proprietary 5-bit delta-encoded geometry, interpolate elevations, and manually construct the GPX file locally. Recorded and imported tracks are saved without a profile; their elevations come from the same profile endpoint as for map places, in parts of 40 km, and the track stays 2D when a part fails.
 
 This is an unofficial client built against publicly observable network
 behavior, not a documented or officially supported API. It does not
@@ -33,19 +33,13 @@ the same request an anonymous browser session makes when you click
 
 ## Install
 
-Anonymous route links (`rc` links) only need the base package:
-
 ```bash
-uv pip install mapy-gpx-exporter
+uv tool install mapy-gpx-exporter   # the mapy-gpx command
+uv add mapy-gpx-exporter            # the library, in a uv project
 ```
 
-Saved routes (dim links) require the optional FRPC support:
-
-```bash
-uv pip install "mapy-gpx-exporter[frpc]"
-```
-
-Map places also require the optional FRPC support because Mapy.com's POI endpoint uses FastRPC.
+`pipx install` and `pip install` work too. It is plain Python (3.11 or newer) and runs on
+Linux, macOS and Windows.
 
 ## CLI usage
 
@@ -60,6 +54,9 @@ mapy-gpx export 'https://mapy.com/en/zakladni?source=base&id=2139764&x=15.634036
 mapy-gpx batch links.txt --out-dir ./gpx --concurrency 5
 ```
 
+`-` stands for the standard input or output: `mapy-gpx export mapy.com/s/mukekodezu -o - | gzip > route.gpx.gz`.
+Messages go to the standard error. A planned route has no name, so the track gets the name of its file.
+
 Example output:
 
 ```console
@@ -71,6 +68,11 @@ Batch filenames are derived safely from each URL's path; query strings and
 fragments are ignored. If a filename collides with another route or an
 existing file, a deterministic suffix is added (`name-2.gpx`, `name-3.gpx`,
 and so on), so existing output is never overwritten.
+
+Every file is written as soon as it is downloaded. To finish a batch that was
+interrupted or had failures, run it again with `--skip-existing`: it only
+fetches the links of the same list whose file is missing. Add new links at the
+end: links without an id in their path get their file names by position.
 
 ## Library usage
 
@@ -105,13 +107,28 @@ async def main():
 asyncio.run(main())
 ```
 
+Every error is a `MapyGpxError`; `LinkNotFoundError` means that the route or place was deleted.
+
+To send the requests through your own `httpx.Client` (with other limits, a proxy or a cache),
+use the two steps the clients are made of. It must not follow redirects:
+
+```python
+import httpx
+from mapy_gpx_exporter import export_gpx, resolve_short_link
+
+with httpx.Client(timeout=30) as http:
+    route = resolve_short_link(http, "https://mapy.com/s/mukekodezu")
+    gpx_bytes = export_gpx(http, route)
+```
+
 ## Limitations
 
 - Only tested against the "planned route" (`turisticka`/planner) and activity traces.
 - `source=base` object links are resolved through Mapy.com's public POI and elevation-profile
   endpoints. Their line geometry is exported as a track with elevations when the profile is
   available and validated; objects without line geometry are exported as waypoints.
-- Route and object links require the optional FRPC support when Mapy.com returns FastRPC data.
+- A shared alternative of a route that Mapy.com can no longer compute is exported as the default
+  route; Mapy.com does not report the difference.
 - No authentication support — routes that require a logged-in session and are strictly private won't export.
 - This relies on an undocumented, unofficial endpoint and reverse-engineered formats. Mapy.com can
   change it at any time without notice.
@@ -121,9 +138,9 @@ asyncio.run(main())
 ```bash
 uv sync --extra dev
 uv run pytest
+uv run pytest -m live   # the same against the real Mapy.com, a few requests
 uv run ruff check .
 uv run mypy src
-uv run pre-commit install
 ```
 
 ## License

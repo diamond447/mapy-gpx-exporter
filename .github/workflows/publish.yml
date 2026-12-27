@@ -18,8 +18,22 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+      - name: The release tag names the version in pyproject.toml
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::tag $TAG does not match version $version"
+            exit 1
+          fi
       - run: pip install build==1.6.1
       - run: python -m build
+      - name: Test the built wheel, not the source tree
+        run: |
+          python -m venv /tmp/wheel
+          /tmp/wheel/bin/pip install --quiet "$(ls dist/*.whl)[dev]"
+          /tmp/wheel/bin/pytest -q -p no:cacheprovider
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist

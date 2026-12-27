@@ -1,7 +1,5 @@
 """Tests for the sync and async client classes."""
 
-import sys
-
 import httpx
 import pyfrpc  # type: ignore[import-untyped]
 import pytest
@@ -9,7 +7,6 @@ import respx
 
 from mapy_gpx_exporter.client import AsyncMapyGpxClient, MapyGpxClient
 from mapy_gpx_exporter.decoder import encode_mapy_geometry
-from mapy_gpx_exporter.exceptions import MissingOptionalDependencyError
 
 # Real Location header captured from mapy.com (mukekodezu).
 _REDIRECT_LOCATION = (
@@ -213,8 +210,8 @@ def test_sync_client_map_place_omits_elevation_when_profile_unavailable() -> Non
     )
     respx.post("https://mapy.com/api/altitude").mock(
         side_effect=[
-            httpx.Response(503),
-            httpx.Response(503),
+            httpx.Response(500),
+            httpx.Response(500),
         ]
     )
 
@@ -233,7 +230,7 @@ def test_sync_client_map_place_falls_back_per_segment() -> None:
     altitude_call = respx.post("https://mapy.com/api/altitude").mock(
         side_effect=[
             httpx.Response(200, content=_PLACE_ALTITUDE_RESPONSE_1),
-            httpx.Response(503),
+            httpx.Response(500),
         ]
     )
 
@@ -249,16 +246,6 @@ def test_sync_client_map_place_falls_back_per_segment() -> None:
 
 
 @respx.mock
-def test_sync_client_propagates_missing_pyfrpc(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "pyfrpc", None)
-
-    with MapyGpxClient() as client:
-        with pytest.raises(MissingOptionalDependencyError):
-            client.resolve(_DIM_REDIRECT_LOCATION)
-
-    assert not respx.calls
-
-
 @respx.mock
 def test_sync_client_export_sends_name_and_title() -> None:
     """Verify that the sync export sends 'name' and 'title' params."""
@@ -361,6 +348,7 @@ async def test_async_client_fetch_gpx_dim_link() -> None:
     respx.post("https://mapy.com/api/mapybox-ng/").mock(
         return_value=httpx.Response(200, content=mock_payload)
     )
+    respx.post("https://mapy.com/api/altitude").respond(500)
 
     async with AsyncMapyGpxClient() as client:
         gpx = await client.fetch_gpx("https://mapy.com/s/dimlink")
@@ -372,16 +360,6 @@ async def test_async_client_fetch_gpx_dim_link() -> None:
 
 @pytest.mark.anyio
 @respx.mock
-async def test_async_client_propagates_missing_pyfrpc(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "pyfrpc", None)
-
-    async with AsyncMapyGpxClient() as client:
-        with pytest.raises(MissingOptionalDependencyError):
-            await client.fetch_gpx(_DIM_REDIRECT_LOCATION)
-
-    assert not respx.calls
-
-
 @pytest.mark.anyio
 @respx.mock
 async def test_async_fetch_many_mixed_links() -> None:
@@ -409,6 +387,7 @@ async def test_async_fetch_many_mixed_links() -> None:
     respx.post("https://mapy.com/api/mapybox-ng/").mock(
         return_value=httpx.Response(200, content=mock_payload)
     )
+    respx.post("https://mapy.com/api/altitude").respond(500)
 
     # bad link setup
     respx.get("https://mapy.com/s/badlink").mock(return_value=httpx.Response(404))
@@ -438,3 +417,13 @@ async def test_async_fetch_many_mixed_links() -> None:
     url_bad, result_bad = results[2]
     assert url_bad == "https://mapy.com/s/badlink"
     assert isinstance(result_bad, Exception)
+
+
+@respx.mock
+def test_fetch_gpx_names_a_route_that_has_no_name() -> None:
+    export = respx.get("https://mapy.com/api/tplannerexport").respond(
+        content=_MOCK_GPX, headers={"content-type": "application/xml"}
+    )
+    with MapyGpxClient() as client:
+        client.fetch_gpx(_REDIRECT_LOCATION, name="mukekodezu")
+    assert export.calls.last.request.url.params["name"] == "mukekodezu"

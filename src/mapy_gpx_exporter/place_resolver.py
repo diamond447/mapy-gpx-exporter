@@ -3,53 +3,32 @@
 from __future__ import annotations
 
 import math
+import re
 import typing
-import uuid
 from dataclasses import replace
+from itertools import pairwise
 
 import httpx
 
+from . import _frpc
 from .decoder import (
     decode_mapy_geometry,
     encode_mapy_geometry,
     haversine_distance,
     interpolate_elevation,
 )
-from .exceptions import MissingOptionalDependencyError, ShortLinkResolutionError
+from .exceptions import ShortLinkResolutionError
 from .models import GeometryPoint, RouteParams
 
 _POI_URL = "https://mapy.com/api/poiagg"
 _ALTITUDE_URL = "https://mapy.com/api/altitude"
+# The profile service returns 100 samples however long the path is. Over 40 km that
+# is one per 400 m, which gives about the climb Mapy.com's own GPX export gives;
+# shorter parts count every ripple of the terrain model, longer ones miss hills.
+_ALTITUDE_PART_M = 40_000
 
 
-def _require_pyfrpc() -> typing.Any:
-    try:
-        import pyfrpc  # type: ignore[import-untyped]
-    except ImportError as exc:
-        raise MissingOptionalDependencyError from exc
-    return pyfrpc
-
-
-def _decode_response(content: bytes, pyfrpc: typing.Any) -> typing.Any:
-    try:
-        response = pyfrpc.decode(content)
-
-        def decode(value: typing.Any) -> typing.Any:
-            if isinstance(value, bytes):
-                return value.decode("utf-8", errors="replace")
-            if isinstance(value, dict):
-                return {decode(key): decode(item) for key, item in value.items()}
-            if isinstance(value, list | tuple):
-                return [decode(item) for item in value]
-            return value
-
-        return decode(getattr(response, "data", response))
-    except Exception as exc:  # noqa: BLE001 - FRPC is an untyped wire format.
-        raise ShortLinkResolutionError(f"Failed to decode Mapy.com POI response: {exc}") from exc
-
-
-def _parse_response(content: bytes, place_id: str, pyfrpc: typing.Any) -> RouteParams:
-    data = _decode_response(content, pyfrpc)
+def _parse_response(data: typing.Any, place_id: str) -> RouteParams:
     if isinstance(data, list) and len(data) == 1:
         data = data[0]
     poi = data.get("poi") if isinstance(data, dict) else None
@@ -116,31 +95,9 @@ def _parse_response(content: bytes, place_id: str, pyfrpc: typing.Any) -> RouteP
     )
 
 
-def _prepare_request(place_id: str, lang: str, pyfrpc: typing.Any) -> bytes:
-    call = pyfrpc.FrpcCall(
-        name="detail",
-        args=(
-            "base",
-            int(place_id) if place_id.isdigit() else place_id,
-            {"lang": [lang]},
-        ),
-    )
-    return bytes(pyfrpc.encode(call, version=0x0201))
-
-
-def _prepare_altitude_request(geometry_segment: list[GeometryPoint], pyfrpc: typing.Any) -> bytes:
-    # The web client sends one complete path as a Mapy geometry string.
-    # Absolute chunks preserve the exact coordinates without relying on the
-    # relative encoding at a segment boundary.
-    geometry = "".join(encode_mapy_geometry([(point[0], point[1]) for point in geometry_segment]))
-    call = pyfrpc.FrpcCall(name="profile", args=(geometry, {"count": 100}))
-    return bytes(pyfrpc.encode(call, version=0x0201))
-
-
 def _extract_altitude_profile(
-    content: bytes, pyfrpc: typing.Any
+    data: typing.Any,
 ) -> tuple[list[dict[str, typing.Any]], float | None]:
-    data = _decode_response(content, pyfrpc)
     if isinstance(data, list) and len(data) == 1:
         data = data[0]
     altitude = data.get("altitude") if isinstance(data, dict) else None
@@ -181,8 +138,7 @@ def _extract_altitude_profile(
 
 def _enrich_altitude(
     geometry_segment: list[GeometryPoint],
-    pyfrpc: typing.Any,
-    content: bytes,
+    data: typing.Any,
 ) -> list[GeometryPoint]:
     """Apply a validated altitude response to a POI path.
 
@@ -192,7 +148,7 @@ def _enrich_altitude(
     """
     fallback = list(geometry_segment)
     try:
-        samples, total_length = _extract_altitude_profile(content, pyfrpc)
+        samples, total_length = _extract_altitude_profile(data)
         points = list(geometry_segment)
         if not samples or not points:
             return fallback
@@ -220,134 +176,77 @@ def _enrich_altitude(
 
 
 def _resolve_altitude_segment(
-    client: httpx.Client,
-    location: str,
-    geometry_segment: list[GeometryPoint],
-    pyfrpc: typing.Any,
+    client: httpx.Client, location: str, geometry_segment: list[GeometryPoint]
 ) -> list[GeometryPoint]:
-    fallback = list(geometry_segment)
     if len(geometry_segment) < 2:
-        return fallback
+        return list(geometry_segment)
+    # The web client sends one complete path as a Mapy geometry string.
+    # Absolute chunks preserve the exact coordinates without relying on the
+    # relative encoding at a segment boundary.
+    geometry = "".join(encode_mapy_geometry([(point[0], point[1]) for point in geometry_segment]))
     try:
-        response = client.post(
-            _ALTITUDE_URL,
-            headers={
-                "Accept": "application/x-frpc",
-                "Content-Type": "application/x-frpc",
-                "Referer": location,
-                "X-Correlation-Id": str(uuid.uuid4()),
-            },
-            content=_prepare_altitude_request(geometry_segment, pyfrpc),
-        )
-        response.raise_for_status()
-    except Exception:  # noqa: BLE001 - optional enrichment must not break 2D export.
-        return fallback
-    return _enrich_altitude(geometry_segment, pyfrpc, response.content)
+        data = _frpc.call(client, _ALTITUDE_URL, location, "profile", geometry, {"count": 100})
+    except ShortLinkResolutionError:  # optional enrichment must not break 2D export
+        return list(geometry_segment)
+    return _enrich_altitude(geometry_segment, data)
 
 
-def _resolve_altitude(
-    client: httpx.Client,
-    location: str,
-    geometry_segments: list[list[GeometryPoint]],
-    pyfrpc: typing.Any,
-) -> list[list[GeometryPoint]]:
-    return [
-        _resolve_altitude_segment(client, location, segment, pyfrpc)
-        for segment in geometry_segments
-    ]
+def _altitude_parts(track: list[GeometryPoint]) -> list[list[GeometryPoint]]:
+    """Cut a track into parts of equal length that share their boundary points.
+
+    A short rest would not do: the service rounds coordinates, so the length it reports
+    for a few metres differs too much from ours and its elevations are refused.
+    """
+    steps = [haversine_distance(a[0], a[1], b[0], b[1]) for a, b in pairwise(track)]
+    total = sum(steps)
+    part_length = total / max(1, math.ceil(total / _ALTITUDE_PART_M))
+    parts: list[list[GeometryPoint]] = [[track[0]]]
+    length = 0.0
+    boundary = part_length
+    for (previous, point), step in zip(pairwise(track), steps, strict=True):
+        if length >= boundary > 0:
+            parts.append([previous])
+            while boundary <= length:  # a gap in the recording can span several parts
+                boundary += part_length
+        parts[-1].append(point)
+        length += step
+    return parts
 
 
-async def _async_resolve_altitude_segment(
-    client: httpx.AsyncClient,
-    location: str,
-    geometry_segment: list[GeometryPoint],
-    pyfrpc: typing.Any,
+def _has_altitude(part: list[GeometryPoint]) -> bool:
+    return all(len(point) >= 3 for point in part)
+
+
+def _join_altitude_parts(parts: list[list[GeometryPoint]]) -> list[GeometryPoint]:
+    return parts[0] + [point for part in parts[1:] for point in part[1:]]
+
+
+def add_altitude(
+    client: httpx.Client, location: str, track: list[GeometryPoint]
 ) -> list[GeometryPoint]:
-    fallback = list(geometry_segment)
-    if len(geometry_segment) < 2:
-        return fallback
-    try:
-        response = await client.post(
-            _ALTITUDE_URL,
-            headers={
-                "Accept": "application/x-frpc",
-                "Content-Type": "application/x-frpc",
-                "Referer": location,
-                "X-Correlation-Id": str(uuid.uuid4()),
-            },
-            content=_prepare_altitude_request(geometry_segment, pyfrpc),
-        )
-        response.raise_for_status()
-    except Exception:  # noqa: BLE001 - optional enrichment must not break 2D export.
-        return fallback
-    return _enrich_altitude(geometry_segment, pyfrpc, response.content)
-
-
-async def _async_resolve_altitude(
-    client: httpx.AsyncClient,
-    location: str,
-    geometry_segments: list[list[GeometryPoint]],
-    pyfrpc: typing.Any,
-) -> list[list[GeometryPoint]]:
-    return [
-        await _async_resolve_altitude_segment(client, location, segment, pyfrpc)
-        for segment in geometry_segments
-    ]
+    """Look up the elevations of a track that came without any, or return it as it is."""
+    if len(track) < 2:
+        return track
+    parts = []
+    for part in _altitude_parts(track):
+        parts.append(_resolve_altitude_segment(client, location, part))
+        # A profile with holes is worse than none, so the first failure decides.
+        if not _has_altitude(parts[-1]):
+            return track
+    return _join_altitude_parts(parts)
 
 
 def resolve_map_place(
     client: httpx.Client, location: str, place_id: str, lang: str = "en"
 ) -> RouteParams:
     """Fetch a place's canonical position from Mapy.com's public POI endpoint."""
-    pyfrpc = _require_pyfrpc()
-    try:
-        response = client.post(
-            _POI_URL,
-            headers={
-                "Accept": "application/x-frpc",
-                "Content-Type": "application/x-frpc",
-                "Referer": location,
-                "X-Correlation-Id": str(uuid.uuid4()),
-            },
-            content=_prepare_request(place_id, lang, pyfrpc),
-        )
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise ShortLinkResolutionError(f"Failed to fetch Mapy.com POI data: {exc}") from exc
-    route = _parse_response(response.content, place_id, pyfrpc)
+    number = int(place_id) if re.fullmatch("[0-9]{1,18}", place_id) else place_id
+    data = _frpc.call(client, _POI_URL, location, "detail", "base", number, {"lang": [lang]})
+    route = _parse_response(data, place_id)
     if route.geometry_segments:
-        return replace(
-            route,
-            geometry_segments=_resolve_altitude(client, location, route.geometry_segments, pyfrpc),
-        )
-    return route
-
-
-async def async_resolve_map_place(
-    client: httpx.AsyncClient, location: str, place_id: str, lang: str = "en"
-) -> RouteParams:
-    """Async equivalent of :func:`resolve_map_place`."""
-    pyfrpc = _require_pyfrpc()
-    try:
-        response = await client.post(
-            _POI_URL,
-            headers={
-                "Accept": "application/x-frpc",
-                "Content-Type": "application/x-frpc",
-                "Referer": location,
-                "X-Correlation-Id": str(uuid.uuid4()),
-            },
-            content=_prepare_request(place_id, lang, pyfrpc),
-        )
-        response.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise ShortLinkResolutionError(f"Failed to fetch Mapy.com POI data: {exc}") from exc
-    route = _parse_response(response.content, place_id, pyfrpc)
-    if route.geometry_segments:
-        return replace(
-            route,
-            geometry_segments=await _async_resolve_altitude(
-                client, location, route.geometry_segments, pyfrpc
-            ),
-        )
+        segments = [
+            _resolve_altitude_segment(client, location, segment)
+            for segment in route.geometry_segments
+        ]
+        return replace(route, geometry_segments=segments)
     return route

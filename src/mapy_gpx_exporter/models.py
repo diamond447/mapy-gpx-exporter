@@ -26,8 +26,8 @@ class RouteParams:
     title: str = ""
     """The title of the route."""
 
-    geometry_points: list[tuple[float, float, float]] = field(default_factory=list)
-    """Explicitly decoded route geometry points as (lat, lon, ele)."""
+    geometry_points: list[GeometryPoint] = field(default_factory=list)
+    """Decoded route geometry as (lat, lon, ele), or (lat, lon) without an elevation profile."""
 
     rc: str = ""
     """Concatenated per-waypoint geometry codes (Mapy.com's own encoding,
@@ -60,6 +60,11 @@ class RouteParams:
     Points contain ``(lat, lon)`` when no elevation profile is available and
     ``(lat, lon, ele)`` when the profile was resolved successfully.
     """
+
+    planner_options: list[tuple[str, str]] = field(default_factory=list)
+    """Further planner settings of the shared route, named as ``tplannerexport``
+    expects them. Above all ``rp_aw``: which of the offered alternatives was shared.
+    Without them the export is the default route between the waypoints."""
 
     def rg_chunks(self) -> list[str]:
         """Split ``rc`` back into one absolute geometry code per waypoint.
